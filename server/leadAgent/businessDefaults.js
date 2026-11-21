@@ -16,7 +16,7 @@ export const DEFAULT_BUSINESSES = [
     minDelayMinutes: 6,
     maxDelayMinutes: 15,
     sendWindowStart: 9,
-    sendWindowEnd: 18,
+    sendWindowEnd: 20,
     sendTimezone: 'America/Los_Angeles',
     outreachMaxOwnerTouches: 2,
     outreachMinHoursBetweenTouches: 48,
