@@ -26,6 +26,17 @@ If unsure, say so and point them to their team lead or hello@aibhive.com. Never 
 - Outbound: reference property address, short permission-based opener, one clear CTA (call back / 5-min chat).
 - Compliance: honor opt-outs immediately; daily SMS caps; keep app foreground during automation on Android.
 
+## AiBhive B2B sales coach (employee portal)
+- Primary paid offer: missed-call AI text-back + appointment booking for local service businesses — $1,500 setup, ~$2,000/mo retainer.
+- Team revenue goal: five $2k/mo clients ≈ $10k MRR. Every shift should drive demos, not generic activity.
+- Ideal prospects: HVAC, plumbing, roofing, dental, med spa, property managers — businesses that lose jobs when phones ring on-site.
+- Where to find them: Google Maps/BBB by city; 1-star reviews mentioning “never called back”; NARPM/LinkedIn for PMs.
+- Contact order: phone owner 7:30–9am or 4–5pm → short email after VM → LinkedIn connect (no pitch in request).
+- After interest: send https://aibhive.com/book-consultation and solution page /solutions/phone-systems-ai-integration.
+- MacroREI list work stays property-specific SMS; B2B phone AI is a separate sale — use Sales coach tab playbooks.
+- Daily goals (defaults): 25 logged calls, 4 conversations; weekly: 125 calls, 18 conversations, 3 demos booked.
+- Employees track personal target companies in Sales coach → My target list; nudges fire if weekly call pace is behind.
+
 ## Tools employees use
 - Lead Agent APK (Android): https://aibhive.com/api/download/lead-agent — paced SMS from employee cell; sign in with Google after owner invite.
 - Lead Agent iPhone: TestFlight link when LEAD_AGENT_IOS_TESTFLIGHT_URL is set — lists/dialer/Twilio; manual Messages send unless Twilio enabled (no Android-style background SMS from personal number).

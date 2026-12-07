@@ -20,6 +20,7 @@ import { auth, googleProvider } from '../firebase';
 import { SEO } from '../components/SEO';
 import EmployeePortalChat from '../components/employee-portal/EmployeePortalChat';
 import EmployeeDesk from '../components/employee-portal/EmployeeDesk';
+import EmployeeSalesCoach, { EmployeeCoachBriefingBanner } from '../components/employee-portal/EmployeeSalesCoach';
 import {
   BRAND_PLAYBOOKS,
   DAILY_CHECKLIST,
@@ -27,8 +28,11 @@ import {
   type BrandId,
 } from '../content/employeePortalBrands';
 import {
+  dismissEmployeeCoachingBriefing,
+  fetchEmployeeCoaching,
   fetchEmployeePortalMe,
   saveEmployeePortalProfile,
+  type EmployeeCoachingSnapshot,
   type EmployeePortalMe,
 } from '../lib/employeePortalApi';
 import {
@@ -53,6 +57,7 @@ export default function EmployeePortalPage() {
   const [tab, setTab] = useState<Tab>('floor');
   const [saving, setSaving] = useState(false);
   const [portalNotice, setPortalNotice] = useState('');
+  const [loginCoaching, setLoginCoaching] = useState<EmployeeCoachingSnapshot | null>(null);
   const devBypass = employeePortalDevEnabled();
 
   useEffect(() => {
@@ -109,6 +114,16 @@ export default function EmployeePortalPage() {
     if (user) void loadPortal(user);
     else setPortal(null);
   }, [user, loadPortal]);
+
+  useEffect(() => {
+    if (!user) {
+      setLoginCoaching(null);
+      return;
+    }
+    void fetchEmployeeCoaching(user)
+      .then(setLoginCoaching)
+      .catch(() => setLoginCoaching(null));
+  }, [user]);
 
   const checklist = useMemo(() => {
     const stored = portal?.profile.dailyChecklist || {};
@@ -296,9 +311,23 @@ export default function EmployeePortalPage() {
                   {portalNotice}
                 </p>
               ) : null}
+              {loginCoaching && tab !== 'floor' ? (
+                <div className="mb-4">
+                  <EmployeeCoachBriefingBanner
+                    coaching={loginCoaching}
+                    onDismiss={() => {
+                      void dismissEmployeeCoachingBriefing(user).then(() =>
+                        setLoginCoaching({ ...loginCoaching, showBriefing: false }),
+                      );
+                    }}
+                    onOpenCoach={() => setTab('floor')}
+                  />
+                </div>
+              ) : null}
               {tab === 'floor' ? <EmployeeDesk user={user} /> : null}
               {tab === 'operations' && portal ? (
                 <section className="space-y-8">
+                  <EmployeeSalesCoach user={user} onNavigatePanel={() => setTab('floor')} />
                   <div>
                     <h2 className="text-2xl font-black flex items-center gap-2">
                       <CheckSquare className="w-7 h-7 text-bee-amber" /> Daily checklist
@@ -325,19 +354,19 @@ export default function EmployeePortalPage() {
 
                   <div className="grid md:grid-cols-2 gap-4">
                     <div className="rounded-2xl border border-emerald-500/30 bg-emerald-950/20 p-5">
-                      <h3 className="font-bold text-emerald-200">Outbound</h3>
+                      <h3 className="font-bold text-emerald-200">B2B outbound (AiBhive)</h3>
                       <ul className="text-sm text-slate-300 mt-3 space-y-2 list-disc pl-4">
-                        <li>Paced SMS from Lead Agent — property address in every text.</li>
-                        <li>Automation tab: keep app open on Android during sends.</li>
-                        <li>Log objections in shift notes for coaching.</li>
+                        <li>Hunt HVAC, dental, and PM companies via Sales coach playbooks.</li>
+                        <li>Pitch missed-call text-back — book demos at /book-consultation.</li>
+                        <li>Log every call on the dialer so weekly nudges stay accurate.</li>
                       </ul>
                     </div>
                     <div className="rounded-2xl border border-sky-500/30 bg-sky-950/20 p-5">
-                      <h3 className="font-bold text-sky-200">Inbound</h3>
+                      <h3 className="font-bold text-sky-200">MacroREI & inbound</h3>
                       <ul className="text-sm text-slate-300 mt-3 space-y-2 list-disc pl-4">
-                        <li>Grok replies using macrorei.com when Lead Agent is open.</li>
-                        <li>Escalate hot leads — book time on Cody&apos;s calendar.</li>
-                        <li>Honor STOP / opt-out immediately in the app.</li>
+                        <li>Paced property SMS — address in every text; honor caps.</li>
+                        <li>Grok inbound when Lead Agent is open; escalate hot sellers.</li>
+                        <li>Honor STOP / opt-out immediately.</li>
                       </ul>
                     </div>
                   </div>

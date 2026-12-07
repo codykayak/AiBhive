@@ -7,7 +7,8 @@ import {
   isLeadAgentIosInstallReady,
   resolveLeadAgentIosInstallUrl,
 } from '../leadAgent/iosInstall.js';
-import { registerEmployeeDeskRoutes } from './desk.js';
+import { registerEmployeeDeskRoutes, listDeskCallLogs } from './desk.js';
+import { buildEmployeeCoaching } from './salesCoach.js';
 import { registerGoogleCalendarRoutes } from './googleCalendar.js';
 import { registerOutlookMailRoutes } from './outlookMail.js';
 import { isLocalDevEmployeeUser, resolveLocalDevEmployee } from './devAuth.js';
@@ -204,5 +205,82 @@ export function registerEmployeePortalRoutes(app, db) {
     } catch (e) {
       return res.status(500).json({ error: e.message || 'Chat failed' });
     }
+  });
+
+  app.get('/api/employee-portal/coaching', async (req, res) => {
+    const user = await requireEmployee(req, res, db);
+    if (!user) return;
+    const businessId = String(req.query.businessId || 'macrorei');
+    const profileSnap = await db.collection(PROFILE_COL).doc(user.uid).get();
+    const profile = profileSnap.exists ? profileSnap.data() : {};
+    let callLogs = [];
+    try {
+      callLogs = await listDeskCallLogs(db, businessId, 200);
+    } catch {
+      callLogs = [];
+    }
+    const coaching = buildEmployeeCoaching({
+      user: { uid: user.uid, email: user.email },
+      profile,
+      callLogs,
+      businessId,
+    });
+    return res.json({ ok: true, coaching });
+  });
+
+  app.put('/api/employee-portal/coaching/prospects', async (req, res) => {
+    const user = await requireEmployee(req, res, db);
+    if (!user) return;
+    if (isLocalDevEmployeeUser(user)) {
+      return res.json({ ok: true, prospects: req.body?.prospects || [] });
+    }
+    const raw = req.body?.prospects;
+    if (!Array.isArray(raw)) return res.status(400).json({ error: 'prospects array required' });
+    const prospects = raw.slice(0, 80).map((p) => ({
+      id: String(p.id || '').slice(0, 64) || `p_${Date.now()}`,
+      company: String(p.company || '').slice(0, 120),
+      contact: String(p.contact || '').slice(0, 80),
+      phone: String(p.phone || '').slice(0, 24),
+      email: String(p.email || '').slice(0, 120),
+      segmentId: String(p.segmentId || '').slice(0, 40),
+      status: ['new', 'contacting', 'demo_booked', 'won', 'lost'].includes(p.status) ? p.status : 'new',
+      notes: String(p.notes || '').slice(0, 500),
+      addedOn: String(p.addedOn || '').slice(0, 10),
+      updatedOn: String(p.updatedOn || new Date().toISOString().slice(0, 10)),
+    }));
+    await db.collection(PROFILE_COL).doc(user.uid).set(
+      { coachingProspects: prospects, updatedAt: FieldValue.serverTimestamp() },
+      { merge: true },
+    );
+    return res.json({ ok: true, prospects });
+  });
+
+  app.post('/api/employee-portal/coaching/dismiss-briefing', async (req, res) => {
+    const user = await requireEmployee(req, res, db);
+    if (!user) return;
+    const day = new Date().toISOString().slice(0, 10);
+    if (!isLocalDevEmployeeUser(user)) {
+      await db.collection(PROFILE_COL).doc(user.uid).set(
+        { coachingBriefingDismissedDate: day, updatedAt: FieldValue.serverTimestamp() },
+        { merge: true },
+      );
+    }
+    return res.json({ ok: true, coachingBriefingDismissedDate: day });
+  });
+
+  app.put('/api/employee-portal/coaching/focus', async (req, res) => {
+    const user = await requireEmployee(req, res, db);
+    if (!user) return;
+    const focus = String(req.body?.focus || 'both');
+    if (!['both', 'aibhive', 'macrorei'].includes(focus)) {
+      return res.status(400).json({ error: 'focus must be both, aibhive, or macrorei' });
+    }
+    if (!isLocalDevEmployeeUser(user)) {
+      await db.collection(PROFILE_COL).doc(user.uid).set(
+        { salesFocus: focus, updatedAt: FieldValue.serverTimestamp() },
+        { merge: true },
+      );
+    }
+    return res.json({ ok: true, salesFocus: focus });
   });
 }

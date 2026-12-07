@@ -482,3 +482,93 @@ export async function employeePortalChat(
     body: JSON.stringify({ message, history }),
   }) as Promise<{ reply: string }>;
 }
+
+export type CoachingProspect = {
+  id: string;
+  company: string;
+  contact: string;
+  phone: string;
+  email: string;
+  segmentId: string;
+  status: 'new' | 'contacting' | 'demo_booked' | 'won' | 'lost';
+  notes: string;
+  addedOn: string;
+  updatedOn: string;
+};
+
+export type EmployeeCoachingSnapshot = {
+  syncedAt: string;
+  focus: 'both' | 'aibhive' | 'macrorei';
+  goals: {
+    dailyCalls: number;
+    dailyConversations: number;
+    dailyProspectTouches: number;
+    weeklyCalls: number;
+    weeklyConversations: number;
+    weeklyDemos: number;
+    weeklyNewProspects: number;
+  };
+  today: { date: string; calls: number; texts: number; conversations: number; talked: number };
+  week: { calls: number; texts: number; conversations: number; talked: number; callbacks: number };
+  dailyGoals: { id: string; label: string; current: number; target: number; pct: number }[];
+  weeklyGoals: { id: string; label: string; current: number; target: number; pct: number }[];
+  nudges: {
+    id: string;
+    severity: 'urgent' | 'warn' | 'info';
+    title: string;
+    body: string;
+    cta: string;
+    ctaPanel?: string;
+  }[];
+  focusActions: { id: string; title: string; detail: string }[];
+  briefing: {
+    headline: string;
+    subhead: string;
+    lines: string[];
+    focusActions: { id: string; title: string; detail: string }[];
+  };
+  showBriefing: boolean;
+  playbooks: {
+    id: string;
+    title: string;
+    offer: string;
+    idealCustomer: string;
+    weeklyTarget: number;
+    whereToFind: { label: string; url: string; tip: string }[];
+    contactOrder: { channel: string; priority: number; when: string; note: string }[];
+    opener: string;
+  }[];
+  prospects: CoachingProspect[];
+  resources: {
+    consultation: string;
+    phoneSolution: string;
+    realEstateSolution: string;
+    prosLanding: string;
+  };
+};
+
+export async function fetchEmployeeCoaching(user: User, businessId = 'macrorei') {
+  const data = (await portalFetch(
+    `/api/employee-portal/coaching?businessId=${encodeURIComponent(businessId)}`,
+    user,
+  )) as { ok: boolean; coaching: EmployeeCoachingSnapshot };
+  return data.coaching;
+}
+
+export async function saveEmployeeCoachingProspects(user: User, prospects: CoachingProspect[]) {
+  return portalFetch('/api/employee-portal/coaching/prospects', user, {
+    method: 'PUT',
+    body: JSON.stringify({ prospects }),
+  });
+}
+
+export async function dismissEmployeeCoachingBriefing(user: User) {
+  return portalFetch('/api/employee-portal/coaching/dismiss-briefing', user, { method: 'POST', body: '{}' });
+}
+
+export async function setEmployeeSalesFocus(user: User, focus: 'both' | 'aibhive' | 'macrorei') {
+  return portalFetch('/api/employee-portal/coaching/focus', user, {
+    method: 'PUT',
+    body: JSON.stringify({ focus }),
+  });
+}

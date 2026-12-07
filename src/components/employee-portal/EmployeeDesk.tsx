@@ -11,6 +11,7 @@ import {
   LayoutDashboard,
   List,
   Loader2,
+  Target,
   Mail,
   Phone,
   PhoneOff,
@@ -24,6 +25,7 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import EmployeeSalesCoach from './EmployeeSalesCoach';
 import {
   CallLogTable,
   CallTrackingSummary,
@@ -74,12 +76,13 @@ const DISPOSITIONS = [
 
 type Filter = 'all' | 'open' | 'not_texted' | 'texted' | 'callback' | 'needs_human';
 
-type OpsPanel = 'overview' | 'dialer' | 'calls' | 'leads' | 'import' | 'tuning' | 'callbacks' | 'lines';
+type OpsPanel = 'overview' | 'coach' | 'dialer' | 'calls' | 'leads' | 'import' | 'tuning' | 'callbacks' | 'lines';
 
 type Props = { user: User };
 
 const OPS_NAV: { id: OpsPanel; label: string; icon: typeof LayoutDashboard }[] = [
   { id: 'overview', label: 'Command center', icon: LayoutDashboard },
+  { id: 'coach', label: 'Sales coach', icon: Target },
   { id: 'dialer', label: 'Live dialer', icon: Phone },
   { id: 'calls', label: 'Call tracking', icon: History },
   { id: 'leads', label: 'Lead board', icon: List },
@@ -907,8 +910,17 @@ export default function EmployeeDesk({ user }: Props) {
       {error ? <p className="rounded-xl border border-amber-500/40 bg-amber-950/40 px-4 py-3 text-sm text-amber-100">{error}</p> : null}
       {notice ? <p className="rounded-xl border border-emerald-500/30 bg-emerald-950/30 px-4 py-3 text-sm text-emerald-100">{notice}</p> : null}
 
+      {panel === 'coach' ? (
+        <EmployeeSalesCoach
+          user={user}
+          businessId={businessId}
+          onNavigatePanel={(p) => setPanel(p as OpsPanel)}
+        />
+      ) : null}
+
       {panel === 'overview' ? (
         <div className="space-y-5">
+          <EmployeeSalesCoach user={user} businessId={businessId} compact onNavigatePanel={(p) => setPanel(p as OpsPanel)} />
           <CallTrackingSummary
             tracking={desk?.callTracking}
             shiftCalls={desk?.today.calls ?? 0}

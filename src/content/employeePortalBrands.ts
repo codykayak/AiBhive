@@ -14,12 +14,13 @@ export type BrandPlaybook = {
 };
 
 export const DAILY_CHECKLIST = [
-  { id: 'signin', label: 'Sign in to Employee Portal (Google)' },
-  { id: 'leadagent', label: 'Open Lead Agent — confirm SMS permissions' },
-  { id: 'list', label: 'Review today’s owner list / queue on Leads tab' },
-  { id: 'test', label: 'Send 1 test SMS to yourself (Automation tab)' },
-  { id: 'inbound', label: 'Keep Lead Agent open for Grok inbound replies' },
-  { id: 'notes', label: 'Log shift notes before end of day' },
+  { id: 'signin', label: 'Sign in — read Sales coach briefing on Command center' },
+  { id: 'prospects', label: 'Add or update 5 prospect companies (Sales coach → My target list)' },
+  { id: 'calls', label: 'Log 25+ calls with dispositions (Live dialer, power mode)' },
+  { id: 'demos', label: 'Ask for a 15-minute demo on at least 3 calls' },
+  { id: 'consult', label: 'Send book-consultation link to 1+ warm lead (aibhive.com/book-consultation)' },
+  { id: 'leadagent', label: 'MacroREI: review lead queue / keep Lead Agent open for Grok inbound' },
+  { id: 'notes', label: 'Log shift notes — objections, demos booked, follow-ups' },
 ] as const;
 
 export const BRAND_PLAYBOOKS: BrandPlaybook[] = [

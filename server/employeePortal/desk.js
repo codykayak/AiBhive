@@ -207,7 +207,7 @@ function serializeCallLog(id, data) {
   };
 }
 
-async function listDeskCallLogs(db, businessId, limit = 120) {
+export async function listDeskCallLogs(db, businessId, limit = 120) {
   const ref = deskCallLogsRef(db, businessId);
   try {
     const snap = await ref.orderBy('at', 'desc').limit(limit).get();
