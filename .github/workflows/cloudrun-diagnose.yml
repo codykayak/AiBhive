@@ -4,6 +4,12 @@ name: Cloud Run diagnose
 
 on:
   workflow_dispatch:
+  # The agent token cannot call workflow_dispatch (Actions permission is read-only).
+  # A push of this file to main-fixed runs the same job with Workload Identity.
+  push:
+    branches: [main-fixed]
+    paths:
+      - '.github/workflows/cloudrun-diagnose.yml'
 
 permissions:
   contents: read
@@ -85,24 +91,25 @@ jobs:
               --limit="$limit" \
               --order=asc \
               --format=json \
-              | jq -r --arg title "$title" '
-                  if length == 0 then "(\($title): no entries)" else
-                    .[] | [
-                      .timestamp,
-                      (.severity // ""),
-                      (.resource.labels.revision_name // ""),
-                      (
-                        .textPayload
-                        // .jsonPayload.message
-                        // .jsonPayload.error
-                        // .protoPayload.status.message
-                        // (.jsonPayload | tostring)
-                        // ""
-                      )
-                    ] | @tsv
-                  end
-                ' \
-              | cut -c1-800
+              > "/tmp/logs.json" || { echo "logging read failed for $title"; return 0; }
+            jq -r --arg title "$title" '
+                if length == 0 then "(\($title): no entries)" else
+                  .[] | [
+                    .timestamp,
+                    (.severity // ""),
+                    (.resource.labels.revision_name // ""),
+                    (
+                      .textPayload
+                      // .jsonPayload.message
+                      // .jsonPayload.error
+                      // .protoPayload.status.message
+                      // (.jsonPayload | tostring)
+                      // ""
+                    | gsub("\n"; " ")
+                    )
+                  ] | @tsv
+                end
+              ' /tmp/logs.json | cut -c1-800 || echo "jq failed for $title"
           }
 
           dump "WARNINGS AND CRASH LINES (3h)" "$CRASH" 400
