@@ -355,7 +355,7 @@ export default function EmployeeDesk({ user }: Props) {
     if (!autoRefresh) return;
     const id = window.setInterval(() => {
       void reload().catch(() => {});
-    }, 45_000);
+    }, 120_000);
     return () => window.clearInterval(id);
   }, [autoRefresh, reload]);
 

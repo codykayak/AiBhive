@@ -50,6 +50,8 @@ test('liveness payload does not claim a Firestore check', () => {
   const body = livenessPayload({ PORT: '8080' });
   assert.equal(body.ok, true);
   assert.equal(body.firestore.checked, false);
+  assert.equal(body.release, 'firestore-quota-2');
+  assert.ok(body.build);
   assert.equal(body.firestore.ok, null);
   assert.equal(body.firestore.error, null);
   assert.equal(typeof body.uptimeSec, 'number');

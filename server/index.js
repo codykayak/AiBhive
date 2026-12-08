@@ -202,22 +202,8 @@ function describeFirestoreError(code) {
   }
 }
 
-// Startup probe: do one cheap Firestore read so an IAM/config problem shows up
-// in the boot logs instead of waiting for the first checkout to fail.
-(async () => {
-  try {
-    await db.collection('leads').limit(1).get();
-    console.log('[startup] Firestore probe OK — server can read leads collection.');
-  } catch (err) {
-    console.error('[startup] Firestore probe FAILED:', {
-      code: err.code,
-      message: err.message,
-      hint: describeFirestoreError(err.code),
-      projectId: firebaseConfig.projectId,
-      databaseId: FIRESTORE_DATABASE_ID,
-    });
-  }
-})();
+// No startup Firestore read. A boot probe counted against the free daily quota
+// on every instance, including restarts.
 
 // Setup Google Cloud Storage
 const storage = new Storage();
