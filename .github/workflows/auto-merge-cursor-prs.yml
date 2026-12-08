@@ -146,6 +146,19 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           # Squash merges via API sometimes skip push webhooks; dispatch deploy jobs explicitly.
-          gh workflow run "Auto-deploy (web + server)" --ref main-fixed || true
-          gh workflow run "Build Android APK" --ref main-fixed || true
-          gh workflow run "Build Lead Agent APK" --ref main-fixed || true
+          # Honor the same skip tags the push-triggered workflows check, so a docs-only or
+          # diagnostic merge does not rebuild Cloud Run or the mobile APKs.
+          pr="${{ github.event.pull_request.number }}"
+          repo="${{ github.repository }}"
+          text=$(gh pr view "$pr" --repo "$repo" --json title,body -q '.title + "\n" + .body')
+          if printf '%s' "$text" | grep -q '\[skip-deploy\]'; then
+            echo "PR text contains [skip-deploy] — not dispatching Auto-deploy."
+          else
+            gh workflow run "Auto-deploy (web + server)" --ref main-fixed || true
+          fi
+          if printf '%s' "$text" | grep -q '\[skip-apk\]'; then
+            echo "PR text contains [skip-apk] — not dispatching APK builds."
+          else
+            gh workflow run "Build Android APK" --ref main-fixed || true
+            gh workflow run "Build Lead Agent APK" --ref main-fixed || true
+          fi

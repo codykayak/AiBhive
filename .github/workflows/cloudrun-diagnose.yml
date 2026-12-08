@@ -1,0 +1,117 @@
+# Read-only Cloud Run incident dump. workflow_dispatch only — does not deploy.
+# Uses the same Workload Identity secrets as auto-deploy.yml.
+name: Cloud Run diagnose
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+      GCP_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+      CLOUD_RUN_SERVICE: ${{ secrets.CLOUD_RUN_SERVICE }}
+      CLOUD_RUN_REGION: ${{ secrets.CLOUD_RUN_REGION }}
+      GCP_PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+    steps:
+      - name: Authenticate to Google Cloud
+        if: ${{ env.GCP_WORKLOAD_IDENTITY_PROVIDER != '' && env.GCP_SERVICE_ACCOUNT != '' }}
+        id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Set up Cloud SDK
+        if: ${{ env.GCP_WORKLOAD_IDENTITY_PROVIDER != '' && env.GCP_SERVICE_ACCOUNT != '' }}
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Service, revisions, and recent warning logs
+        if: ${{ env.GCP_WORKLOAD_IDENTITY_PROVIDER != '' && env.GCP_SERVICE_ACCOUNT != '' }}
+        run: |
+          set -euo pipefail
+          PROJECT="${GCP_PROJECT_ID:-${{ steps.auth.outputs.project_id }}}"
+          if [ -z "$PROJECT" ] || [ "$PROJECT" = "null" ]; then
+            PROJECT="gen-lang-client-0787280773"
+          fi
+          SERVICE="${CLOUD_RUN_SERVICE:-aibhive}"
+          REGION="${CLOUD_RUN_REGION:-us-west1}"
+          gcloud config set project "$PROJECT"
+          echo "===== PROJECT=$PROJECT SERVICE=$SERVICE REGION=$REGION ====="
+
+          echo "===== SERVICE STATUS ====="
+          gcloud run services describe "$SERVICE" \
+            --region "$REGION" \
+            --project "$PROJECT" \
+            --format='yaml(status.conditions,status.traffic,status.latestReadyRevisionName,status.latestCreatedRevisionName,status.url)'
+
+          echo "===== SERVICE RESOURCES (no env values) ====="
+          gcloud run services describe "$SERVICE" \
+            --region "$REGION" \
+            --project "$PROJECT" \
+            --format='yaml(spec.template.spec.serviceAccountName,spec.template.spec.containerConcurrency,spec.template.spec.timeoutSeconds,spec.template.spec.containers[0].resources,spec.template.metadata.annotations)'
+
+          echo "===== ENV NAMES ONLY ====="
+          gcloud run services describe "$SERVICE" \
+            --region "$REGION" \
+            --project "$PROJECT" \
+            --format='value(spec.template.spec.containers[0].env[].name)'
+
+          echo "===== REVISIONS ====="
+          gcloud run revisions list \
+            --service "$SERVICE" \
+            --region "$REGION" \
+            --project "$PROJECT" \
+            --limit=15 \
+            --format='table(metadata.name,metadata.creationTimestamp,status.conditions[0].type,status.conditions[0].status,status.conditions[0].reason,status.conditions[0].message,spec.containers[0].resources.limits.memory,spec.containers[0].resources.limits.cpu)'
+
+          BASE='resource.type="cloud_run_revision" AND resource.labels.service_name="'"$SERVICE"'" AND resource.labels.location="'"$REGION"'"'
+          CRASH="$BASE AND (severity>=WARNING OR textPayload:\"Memory limit\" OR textPayload:\"uncaught\" OR textPayload:\"unhandled\" OR textPayload:\"Container called exit\" OR textPayload:\"Firestore\" OR jsonPayload.message:\"Memory limit\" OR jsonPayload.message:\"uncaught\" OR jsonPayload.message:\"Container called exit\")"
+
+          dump() {
+            local title="$1"
+            local filter="$2"
+            local limit="$3"
+            echo "===== $title ====="
+            gcloud logging read "$filter" \
+              --project "$PROJECT" \
+              --freshness=3h \
+              --limit="$limit" \
+              --order=asc \
+              --format=json \
+              | jq -r --arg title "$title" '
+                  if length == 0 then "(\($title): no entries)" else
+                    .[] | [
+                      .timestamp,
+                      (.severity // ""),
+                      (.resource.labels.revision_name // ""),
+                      (
+                        .textPayload
+                        // .jsonPayload.message
+                        // .jsonPayload.error
+                        // .protoPayload.status.message
+                        // (.jsonPayload | tostring)
+                        // ""
+                      )
+                    ] | @tsv
+                  end
+                ' \
+              | cut -c1-800
+          }
+
+          dump "WARNINGS AND CRASH LINES (3h)" "$CRASH" 400
+          dump "STDERR ERRORS (3h)" "$BASE AND logName:\"stderr\" AND severity>=ERROR" 200
+          dump "SYSTEM EXIT / OOM (3h)" "$BASE AND (textPayload:\"Memory limit exceeded\" OR textPayload:\"Container called exit\" OR jsonPayload.message:\"Memory limit exceeded\" OR jsonPayload.message:\"Container called exit\" OR textPayload:\"STARTUP\" OR textPayload:\"terminated\")" 100
+
+      - name: Skip notice
+        if: ${{ env.GCP_WORKLOAD_IDENTITY_PROVIDER == '' || env.GCP_SERVICE_ACCOUNT == '' }}
+        run: |
+          echo "Cloud Run secrets (GCP_WORKLOAD_IDENTITY_PROVIDER / GCP_SERVICE_ACCOUNT) are not configured."
+          echo "Cannot read Cloud Run logs from this workflow."
+          exit 1
