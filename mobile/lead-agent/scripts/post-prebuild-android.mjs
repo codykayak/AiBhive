@@ -119,8 +119,8 @@ function syncVersionFromAppJson() {
   const appJsonPath = path.join(root, 'app.json');
   if (!fs.existsSync(gradlePath) || !fs.existsSync(appJsonPath)) return;
   const expo = JSON.parse(fs.readFileSync(appJsonPath, 'utf8')).expo || {};
-  const versionName = expo.version || '1.5.0';
-  const versionCode = expo.android?.versionCode || 11;
+  const versionName = expo.version || '1.6.0';
+  const versionCode = expo.android?.versionCode || 12;
   let src = fs.readFileSync(gradlePath, 'utf8');
   src = src.replace(/versionCode\s+\d+/, `versionCode ${versionCode}`);
   src = src.replace(/versionName\s+"[^"]*"/, `versionName "${versionName}"`);

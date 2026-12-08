@@ -12,6 +12,12 @@ export type KeepAliveStatus = {
   appVersion: string;
   smsGranted: boolean;
   lastSendAt?: number;
+  lastHeartbeatOk?: boolean;
+  lastHeartbeatHttp?: number;
+  lastHeartbeatError?: string;
+  lastHeartbeatAt?: number;
+  lastTestResult?: string;
+  lastTestError?: string;
 };
 
 type NativeKeepAlive = {
@@ -25,6 +31,7 @@ type NativeKeepAlive = {
   canScheduleExactAlarms: () => Promise<boolean>;
   openBatterySettings: () => void;
   openExactAlarmSettings: () => void;
+  openAppSettings?: () => void;
 };
 
 export const KeepAlive: NativeKeepAlive | null =

@@ -417,6 +417,7 @@ export function registerLeadAgentRoutes(app, db) {
     const user = await auth(req, res, { minRole: 'owner' });
     if (!user) return;
     const { businessId } = req.params;
+    const business = await getBusinessDoc(db, wsUid(user), businessId);
     try {
       const result = await createAutomationCommand(db, {
         uid: wsUid(user),
@@ -424,6 +425,9 @@ export function registerLeadAgentRoutes(app, db) {
         action: req.body?.action,
         commandId: req.body?.commandId,
         requestedBy: user.email || user.uid,
+        to: req.body?.to,
+        text: req.body?.body,
+        business,
       });
       return res.json({ ok: true, ...result });
     } catch (e) {

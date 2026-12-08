@@ -51,7 +51,7 @@ if (firebaseGzUrl) {
   manifest.firebaseGzUrl = firebaseGzUrl;
 }
 
-manifest.releaseNotes = `${version} (versionCode ${versionCode}) — Unattended MacroREI SMS from boot, Pacific daily cap (midnight), remote start/stop. One-time Allow and start, then no interaction.`;
+manifest.releaseNotes = `${version} (versionCode ${versionCode}) — Allow and start cannot hang. Heartbeat on service start. Weekday first text 9 AM Pacific, weekends 11 AM, stop by 8 PM. Remote test text to the owner number.`;
 
 fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 console.log('Updated', manifestPath);

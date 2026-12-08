@@ -26,28 +26,52 @@ export function getSentToday(businessId: string, counts: Record<string, Record<s
   return counts[businessId]?.[dayKey(timeZone)] || 0;
 }
 
-function hourInTimezone(business: Business) {
+function hourInTimezone(business: Business, now = new Date()) {
   const tz = businessZone(business);
   try {
     const hour = Number(
-      new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: 'numeric', hour12: false }).format(new Date()),
+      new Intl.DateTimeFormat('en-US', { timeZone: tz, hour: 'numeric', hour12: false }).format(now),
     );
     return hour === 24 ? 0 : hour;
   } catch {
-    return new Date().getHours();
+    return now.getHours();
   }
 }
 
-export function sendWindowBounds(business: Business) {
-  const start = Math.min(19, Math.max(8, business.sendWindowStart ?? 9));
+function clampStart(raw: number, fallback: number) {
+  const value = Number.isFinite(raw) ? raw : fallback;
+  return Math.min(19, Math.max(8, value));
+}
+
+export function isWeekend(now = new Date(), timeZone = 'America/Los_Angeles') {
+  try {
+    const weekday = new Intl.DateTimeFormat('en-US', { timeZone, weekday: 'short' }).format(now);
+    return weekday === 'Sat' || weekday === 'Sun';
+  } catch {
+    const day = now.getDay();
+    return day === 0 || day === 6;
+  }
+}
+
+export function sendWindowSettings(business: Business, now = new Date()) {
+  const weekdayStart = clampStart(business.sendWindowStart ?? 9, 9);
+  const weekendFallback = business.id === 'macrorei' ? 11 : weekdayStart;
+  const weekendStart = clampStart(business.sendWindowStartWeekend ?? weekendFallback, weekendFallback);
   let end = Math.min(20, business.sendWindowEnd ?? 20);
+  const weekend = isWeekend(now, businessZone(business));
+  const start = weekend ? weekendStart : weekdayStart;
   if (end <= start) end = Math.min(20, start + 1);
+  return { start, end, weekdayStart, weekendStart, weekend };
+}
+
+export function sendWindowBounds(business: Business, now = new Date()) {
+  const { start, end } = sendWindowSettings(business, now);
   return { start, end };
 }
 
-export function isWithinSendWindow(business: Business) {
-  const hour = hourInTimezone(business);
-  const { start, end } = sendWindowBounds(business);
+export function isWithinSendWindow(business: Business, now = new Date()) {
+  const hour = hourInTimezone(business, now);
+  const { start, end } = sendWindowBounds(business, now);
   return hour >= start && hour < end;
 }
 

@@ -17,6 +17,7 @@ export type Business = {
   minDelayMinutes?: number;
   maxDelayMinutes?: number;
   sendWindowStart?: number;
+  sendWindowStartWeekend?: number;
   sendWindowEnd?: number;
   sendTimezone?: string;
   sendWindowTimezone?: string;

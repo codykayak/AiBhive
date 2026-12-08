@@ -161,6 +161,34 @@ object LeadAgentStore {
     p.edit().putString("inboundQueue", arr.toString()).apply()
   }
 
+  fun clearHeartbeat(context: Context) {
+    prefs(context).edit()
+      .putBoolean("hbOk", false)
+      .putInt("hbHttp", 0)
+      .putString("hbError", "")
+      .putLong("hbAt", 0L)
+      .commit()
+  }
+
+  fun noteHeartbeat(context: Context, ok: Boolean, http: Int, error: String?) {
+    prefs(context).edit()
+      .putBoolean("hbOk", ok)
+      .putInt("hbHttp", http)
+      .putString("hbError", error?.take(300) ?: "")
+      .putLong("hbAt", System.currentTimeMillis())
+      .commit()
+  }
+
+  fun noteTest(context: Context, result: String, error: String) {
+    prefs(context).edit()
+      .putString("testResult", result)
+      .putString("testError", error.take(300))
+      .putLong("testAt", System.currentTimeMillis())
+      .commit()
+  }
+
+  fun lastTestResult(context: Context): String = prefs(context).getString("testResult", "").orEmpty()
+
   fun drainInbound(context: Context): JSONArray {
     val p = prefs(context)
     val arr = try {

@@ -67,8 +67,16 @@ class LeadAgentKeepAliveModule(private val reactContext: ReactApplicationContext
     map.putString("log", LeadAgentStore.prefs(reactContext).getString("log", ""))
     map.putString("appVersion", BuildConfig.VERSION_NAME)
     map.putBoolean("smsGranted", LeadAgentApi.hasSmsPermission(reactContext))
+    val prefs = LeadAgentStore.prefs(reactContext)
     val last = LeadAgentStore.lastSendAtMillis(reactContext)
     if (last > 0) map.putDouble("lastSendAt", last.toDouble())
+    map.putBoolean("lastHeartbeatOk", prefs.getBoolean("hbOk", false))
+    map.putInt("lastHeartbeatHttp", prefs.getInt("hbHttp", 0))
+    map.putString("lastHeartbeatError", prefs.getString("hbError", "") ?: "")
+    val hbAt = prefs.getLong("hbAt", 0L)
+    if (hbAt > 0) map.putDouble("lastHeartbeatAt", hbAt.toDouble())
+    map.putString("lastTestResult", prefs.getString("testResult", "") ?: "")
+    map.putString("lastTestError", prefs.getString("testError", "") ?: "")
     promise.resolve(map)
   }
 
@@ -105,13 +113,25 @@ class LeadAgentKeepAliveModule(private val reactContext: ReactApplicationContext
     launch(intent)
   }
 
+  @ReactMethod
+  fun openAppSettings() {
+    val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+      data = Uri.parse("package:${reactContext.packageName}")
+    }
+    launch(intent)
+  }
+
   private fun launch(intent: Intent) {
-    val activity = reactContext.currentActivity
-    if (activity != null) {
-      activity.startActivity(intent)
-    } else {
-      intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-      reactContext.startActivity(intent)
+    try {
+      val activity = reactContext.currentActivity
+      if (activity != null) {
+        activity.startActivity(intent)
+      } else {
+        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        reactContext.startActivity(intent)
+      }
+    } catch (e: Exception) {
+      LeadAgentStore.log(reactContext, "settings open failed: ${e.javaClass.simpleName}: ${e.message}")
     }
   }
 }
