@@ -18,10 +18,17 @@ import {
 } from './workspaceAccess.js';
 import {
   canSendOutbound,
+  getSentTodayLocal,
   pickNextLead,
   personalizeOutbound,
   randomDelayMs,
+  todayKey,
 } from './automation.js';
+import {
+  createAutomationCommand,
+  readAutomationStatus,
+  recordAutomationHeartbeat,
+} from './automationControl.js';
 import { processInboundSms, incrementDailySms as incrementDailySmsShared } from './inboundHandler.js';
 import { registerOwnerOutboundTouch, runOutreachTick } from './outreachSequence.js';
 import {
@@ -33,10 +40,6 @@ import {
 } from './inboundVoice.js';
 
 const COL = 'lead_agent_workspaces';
-
-function todayKey() {
-  return new Date().toISOString().slice(0, 10);
-}
 
 function businessRef(db, uid, businessId) {
   return db.collection(COL).doc(uid).collection('businesses').doc(businessId);
@@ -89,8 +92,14 @@ async function incrementDailySms(db, uid, businessId) {
 
 async function canSendSms(business) {
   const limit = Number(business.dailySmsLimit || 50);
-  const sentToday = Number(business?.smsSentByDay?.[todayKey()] || 0);
-  return { allowed: sentToday < limit, sentToday, limit, suggested: business.dailySmsSuggested || Math.min(25, limit) };
+  const sentToday = getSentTodayLocal(business);
+  return {
+    allowed: sentToday < limit,
+    sentToday,
+    limit,
+    dayKey: todayKey(business),
+    suggested: business.dailySmsSuggested || Math.min(25, limit),
+  };
 }
 
 export function registerLeadAgentRoutes(app, db) {
@@ -368,12 +377,19 @@ export function registerLeadAgentRoutes(app, db) {
     const quota = canSendOutbound(business);
     if (!quota.ok) return res.status(429).json({ error: quota.reason, ...quota });
 
+    const exclude = new Set(
+      (Array.isArray(req.body?.excludePhones) ? req.body.excludePhones : [])
+        .map((p) => normalizePhone(p))
+        .filter(Boolean),
+    );
+    const notExcluded = (rows) =>
+      exclude.size ? rows.filter((l) => !exclude.has(normalizePhone(l.phone))) : rows;
     const localLeads = Array.isArray(req.body?.leads) ? req.body.leads : null;
-    let lead = localLeads ? pickNextLead(localLeads, business) : null;
+    let lead = localLeads ? pickNextLead(notExcluded(localLeads), business) : null;
     if (!lead) {
       const snap = await leadsRef(db, wsUid(user), businessId).where('status', '==', 'new').limit(50).get();
       const fromDb = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      lead = pickNextLead(fromDb, business);
+      lead = pickNextLead(notExcluded(fromDb), business);
     }
     if (!lead) return res.json({ done: true, reason: 'no_leads', quota });
 
@@ -396,6 +412,54 @@ export function registerLeadAgentRoutes(app, db) {
     return res.json({ ok: true, chars: text.length });
   });
 
+  /** Operator: ask the phone to start, restart, or stop unattended outreach. */
+  app.post('/api/lead-agent/businesses/:businessId/automation/command', async (req, res) => {
+    const user = await auth(req, res, { minRole: 'owner' });
+    if (!user) return;
+    const { businessId } = req.params;
+    try {
+      const result = await createAutomationCommand(db, {
+        uid: wsUid(user),
+        businessId,
+        action: req.body?.action,
+        commandId: req.body?.commandId,
+        requestedBy: user.email || user.uid,
+      });
+      return res.json({ ok: true, ...result });
+    } catch (e) {
+      return res.status(e.status || 500).json({ error: e.message || 'command failed' });
+    }
+  });
+
+  /** Phone: alive/running heartbeat. Response includes any pending command. */
+  app.post('/api/lead-agent/businesses/:businessId/automation/heartbeat', async (req, res) => {
+    const user = await auth(req, res, { minRole: 'editor' });
+    if (!user) return;
+    const { businessId } = req.params;
+    const business = await getBusinessDoc(db, wsUid(user), businessId);
+    try {
+      const result = await recordAutomationHeartbeat(db, {
+        uid: wsUid(user),
+        businessId,
+        body: req.body || {},
+        business,
+      });
+      return res.json(result);
+    } catch (e) {
+      return res.status(500).json({ error: e.message || 'heartbeat failed' });
+    }
+  });
+
+  /** Operator: last heartbeat, running flag, pending command, today's sends. */
+  app.get('/api/lead-agent/businesses/:businessId/automation/status', async (req, res) => {
+    const user = await auth(req, res);
+    if (!user) return;
+    const { businessId } = req.params;
+    const business = await getBusinessDoc(db, wsUid(user), businessId);
+    const status = await readAutomationStatus(db, { uid: wsUid(user), businessId, business });
+    return res.json(status);
+  });
+
   /** Device reports outbound SMS sent via cell (increments quota) */
   app.post('/api/lead-agent/businesses/:businessId/device-sent', async (req, res) => {
     const user = await auth(req, res, { minRole: 'editor' });
@@ -403,6 +467,10 @@ export function registerLeadAgentRoutes(app, db) {
     const { businessId } = req.params;
     const { leadId, body, to } = req.body || {};
     await incrementDailySms(db, wsUid(user), businessId);
+    await businessRef(db, wsUid(user), businessId).set(
+      { automationLastSendAt: new Date().toISOString(), updatedAt: FieldValue.serverTimestamp() },
+      { merge: true },
+    );
     if (leadId) {
       await messagesRef(db, wsUid(user), businessId, leadId).add({
         direction: 'outbound',

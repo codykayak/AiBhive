@@ -32,9 +32,12 @@ class LeadAgentSmsModule(private val ctx: ReactApplicationContext) : ReactContex
   }
 
   companion object {
-    fun emitInbound(ctx: ReactApplicationContext, from: String, body: String) {
+    fun emitInbound(ctx: ReactApplicationContext, from: String, body: String, handled: Boolean = false) {
       ctx.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
-        .emit("LeadAgentSmsReceived", mapOf("from" to from, "body" to body))
+        .emit(
+          "LeadAgentSmsReceived",
+          mapOf("from" to from, "body" to body, "handled" to handled),
+        )
     }
   }
 }

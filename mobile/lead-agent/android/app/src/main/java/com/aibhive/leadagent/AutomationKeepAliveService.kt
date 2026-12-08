@@ -1,0 +1,227 @@
+package com.aibhive.leadagent
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+
+/**
+ * Foreground service that runs the MacroREI SMS queue without a visible activity.
+ * specialUse is allowed to start from BOOT_COMPLETED on Android 14 and 15
+ * (dataSync is not, once the app targets Android 15).
+ */
+class AutomationKeepAliveService : Service() {
+  @Volatile private var stopLoop = false
+  @Volatile private var wake = false
+  @Volatile private var allowRestart = true
+  private var worker: Thread? = null
+
+  override fun onBind(intent: Intent?): IBinder? = null
+
+  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    if (!LeadAgentApi.hasSmsPermission(this)) {
+      allowRestart = false
+      stopSelf()
+      return START_NOT_STICKY
+    }
+    val foregroundOk = try {
+      ensureChannel()
+      startInForeground(statusLine())
+      true
+    } catch (_: Exception) {
+      false
+    }
+    if (!foregroundOk) {
+      allowRestart = false
+      AutomationAlarms.scheduleSoon(this, 15 * 60 * 1000)
+      stopSelf()
+      return START_NOT_STICKY
+    }
+    allowRestart = true
+    AutomationAlarms.scheduleAll(this)
+    wake = true
+    synchronized(this) {
+      if (worker?.isAlive != true) {
+        stopLoop = false
+        worker = Thread({ loop() }, "lead-agent-queue").also { it.start() }
+      } else {
+        worker?.interrupt()
+      }
+    }
+    return START_STICKY
+  }
+
+  override fun onTaskRemoved(rootIntent: Intent?) {
+    AutomationAlarms.scheduleSoon(this, 5_000)
+    super.onTaskRemoved(rootIntent)
+  }
+
+  override fun onDestroy() {
+    stopLoop = true
+    worker?.interrupt()
+    if (allowRestart && LeadAgentApi.hasSmsPermission(this)) {
+      AutomationAlarms.scheduleSoon(this, 15_000)
+    }
+    super.onDestroy()
+  }
+
+  private fun loop() {
+    var lastSync = 0L
+    while (!stopLoop) {
+      try {
+        if (System.currentTimeMillis() - lastSync > 15 * 60 * 1000) {
+          LeadAgentApi.refreshCache(this)
+          LeadAgentApi.flushInbound(this)
+          lastSync = System.currentTimeMillis()
+        }
+        val beat = LeadAgentApi.heartbeat(this)
+        val action = LeadAgentApi.applyCommand(this, beat)
+        if (!LeadAgentStore.isEnabled(this)) {
+          show("Paused by operator")
+          park(60_000)
+          continue
+        }
+        val sent = LeadAgentStore.sentToday(this)
+        val target = LeadAgentStore.targetForToday(this, beat.dailyLimit)
+        if (beat.dailyLimit > 0 && beat.serverSent >= beat.dailyLimit) {
+          show("Daily cap reached · $sent/$target")
+          park(AutomationClock.millisUntil(AutomationClock.WAKE_HOUR, 0).coerceAtMost(15 * 60 * 1000))
+          continue
+        }
+        val decision = AutomationClock.decide(
+          sentAlready = sent,
+          target = target,
+          startHour = beat.startHour,
+          endHour = beat.endHour,
+          lastSendAtMillis = LeadAgentStore.lastSendAtMillis(this),
+          minDelayMin = beat.minDelay,
+          maxDelayMin = beat.maxDelay,
+          nextEligibleAt = LeadAgentStore.nextEligibleAt(this),
+        )
+        if (!decision.send) {
+          show("${decision.reason} · $sent/$target today")
+          park(decision.waitMs.coerceAtMost(15 * 60 * 1000))
+          continue
+        }
+        show("Sending · $sent/$target today")
+        val sentOk = try {
+          LeadAgentApi.sendNext(this)
+        } catch (e: Exception) {
+          LeadAgentStore.log(this, "send failed")
+          false
+        }
+        val after = LeadAgentStore.sentToday(this)
+        val nextAt = System.currentTimeMillis() + if (sentOk) decision.waitMs else 5 * 60_000L
+        LeadAgentStore.setNextEligible(this, nextAt)
+        show(if (sentOk) "Sent $after/$target today" else "Waiting · $after/$target today")
+        if (action == "restart") continue
+        park(decision.waitMs.coerceAtLeast(60_000))
+      } catch (_: InterruptedException) {
+        // alarm or remote restart
+      } catch (e: Exception) {
+        LeadAgentStore.log(this, "loop error")
+        park(60_000)
+      }
+    }
+  }
+
+  private fun park(totalMs: Long) {
+    var left = totalMs.coerceAtLeast(0)
+    while (left > 0 && !stopLoop) {
+      if (wake) {
+        wake = false
+        return
+      }
+      val slice = minOf(left, 60_000L)
+      try {
+        Thread.sleep(slice)
+      } catch (_: InterruptedException) {
+        return
+      }
+      left -= slice
+      try {
+        val beat = LeadAgentApi.heartbeat(this)
+        val action = LeadAgentApi.applyCommand(this, beat)
+        if (action == "restart" || action == "start" || action == "stop") return
+      } catch (_: Exception) {
+        /* keep waiting */
+      }
+    }
+  }
+
+  private fun statusLine(): String {
+    val sent = LeadAgentStore.sentToday(this)
+    return if (LeadAgentStore.isEnabled(this)) "MacroREI outreach · $sent sent today" else "MacroREI outreach paused"
+  }
+
+  private fun show(text: String) {
+    val nm = getSystemService(NotificationManager::class.java) ?: return
+    nm.notify(NOTIF_ID, buildNotification(text))
+  }
+
+  private fun ensureChannel() {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+    val nm = getSystemService(NotificationManager::class.java) ?: return
+    val channel = NotificationChannel(CHANNEL_ID, "MacroREI outreach", NotificationManager.IMPORTANCE_LOW)
+    channel.description = "Keeps lead texts running without opening the app"
+    channel.setShowBadge(false)
+    nm.createNotificationChannel(channel)
+  }
+
+  private fun buildNotification(text: String): Notification {
+    val launch = PendingIntent.getActivity(
+      this,
+      0,
+      Intent(this, MainActivity::class.java),
+      PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+    val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+      Notification.Builder(this, CHANNEL_ID)
+    } else {
+      @Suppress("DEPRECATION")
+      Notification.Builder(this)
+    }
+    return builder
+      .setSmallIcon(R.drawable.ic_stat_lead)
+      .setContentTitle("MacroREI outreach")
+      .setContentText(text)
+      .setOngoing(true)
+      .setContentIntent(launch)
+      .build()
+  }
+
+  private fun startInForeground(text: String) {
+    val notification = buildNotification(text)
+    if (Build.VERSION.SDK_INT >= 34) {
+      startForeground(NOTIF_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+    } else {
+      startForeground(NOTIF_ID, notification)
+    }
+  }
+
+  companion object {
+    private const val NOTIF_ID = 41041
+    private const val CHANNEL_ID = "lead_agent_outreach"
+
+    fun start(context: Context) {
+      val app = context.applicationContext
+      if (!LeadAgentApi.hasSmsPermission(app)) return
+      try {
+        val intent = Intent(app, AutomationKeepAliveService::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+          app.startForegroundService(intent)
+        } else {
+          app.startService(intent)
+        }
+      } catch (_: Exception) {
+        AutomationAlarms.scheduleSoon(app, 60_000)
+      }
+    }
+  }
+}

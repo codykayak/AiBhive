@@ -51,13 +51,24 @@ Requires Expo account, Apple Developer membership, and credentials in [expo.dev]
 5. **Work Mode** — you must enable **carrier call forwarding** to the Grok line; the app does not forward calls for you.
 6. **Laptop power dialer** — https://aibhive.com/employee (same Google sign-in).
 
+### One-time setup, then leave it (Android 1.5.0+)
+
+Open the app once and tap **Allow and start**. Android then asks you to:
+
+1. Tap **Allow** for SMS (send, receive, and read).
+2. Tap **Allow** for notifications.
+3. Tap **Allow** on the battery-optimization prompt so Samsung does not stop the queue.
+4. If Alarms & reminders opens, turn it **on** and press Back.
+
+There is no Google sign-in and no default-SMS prompt. SmsManager sends without the default SMS role. After that, a **MacroREI outreach** notification stays up. The phone wakes at 6:00 AM Pacific, sends the first text at the business window (default 9:00 AM, never before 8:00 AM), spaces 5–15 texts through the day, and stops by 8:00 PM. Do not force-stop the app.
+
 ### Share the marketing list with a partner
 
 1. On **Leads**, tap **Invite partner** and enter their **Google email** (or tap **Share link**).
 2. They install Lead Agent, tap **Sign in with Google**, and use the same email you invited.
 3. They get **view-only** access to your MacroREI owner list (synced from aibhive.com).
 
-Keep the app **open in the foreground** while automation runs.
+After the one-time **Allow and start** grant, leave the app. The notification keeps the queue running.
 
 ## CSV example
 

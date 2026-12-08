@@ -1,27 +1,49 @@
 import { useRouter } from 'expo-router';
-import { useEffect } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { AMBER, INK } from '../lib/brand';
 import { useApp } from '../lib/context';
+import { isOnboarded, OnboardingScreen } from '../lib/OnboardingScreen';
 
 export default function MacroreiStart() {
   const { setActive } = useApp();
   const router = useRouter();
+  const [gate, setGate] = useState<'loading' | 'onboarding' | 'app'>('loading');
 
   useEffect(() => {
+    void isOnboarded()
+      .then((yes) => setGate(yes ? 'app' : 'onboarding'))
+      .catch(() => setGate('onboarding'));
+  }, []);
+
+  useEffect(() => {
+    if (gate !== 'app') return;
     void (async () => {
-      await setActive('macrorei');
+      try {
+        await setActive('macrorei');
+      } catch {
+        /* storage reset already happened; continue into the list */
+      }
       router.replace('/(tabs)/leads');
     })();
-  }, []);
+  }, [gate, router, setActive]);
+
+  if (gate === 'onboarding') {
+    return <OnboardingScreen onDone={() => setGate('app')} />;
+  }
 
   return (
     <View style={styles.wrap}>
-      <ActivityIndicator size="large" color="#1e4d2b" />
+      <ActivityIndicator size="large" color={AMBER} />
       <Text style={styles.text}>Loading MacroREI Lead Agent…</Text>
       <Pressable
         style={styles.btn}
         onPress={async () => {
-          await setActive('macrorei');
+          try {
+            await setActive('macrorei');
+          } catch {
+            /* open the list anyway */
+          }
           router.replace('/(tabs)/leads');
         }}
       >
@@ -32,9 +54,8 @@ export default function MacroreiStart() {
 }
 
 const styles = StyleSheet.create({
-  wrap: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#f4f6f8', padding: 24 },
-  text: { marginTop: 16, color: '#555' },
-  btn: { marginTop: 24, backgroundColor: '#1e4d2b', paddingHorizontal: 20, paddingVertical: 12, borderRadius: 10 },
-  btnText: { color: '#fff', fontWeight: '700' },
+  wrap: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: INK, padding: 24 },
+  text: { marginTop: 16, color: '#e2e8f0' },
+  btn: { marginTop: 24, backgroundColor: AMBER, paddingHorizontal: 20, paddingVertical: 12, borderRadius: 10 },
+  btnText: { color: INK, fontWeight: '800' },
 });
-

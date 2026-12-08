@@ -1,0 +1,271 @@
+package com.aibhive.leadagent
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.telephony.SmsManager
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+object LeadAgentApi {
+  data class Beat(
+    val startHour: Int,
+    val endHour: Int,
+    val minDelay: Int,
+    val maxDelay: Int,
+    val dailyLimit: Int,
+    val serverSent: Int,
+    val pendingAction: String?,
+    val pendingId: String?,
+  )
+
+  private fun connection(context: Context, path: String, method: String): HttpURLConnection {
+    val url = URL(LeadAgentStore.apiBase(context) + path)
+    val conn = url.openConnection() as HttpURLConnection
+    conn.requestMethod = method
+    conn.connectTimeout = 20_000
+    conn.readTimeout = 30_000
+    conn.setRequestProperty("Accept", "application/json")
+    conn.setRequestProperty("Content-Type", "application/json")
+    conn.setRequestProperty("X-Lead-Agent-Secret", LeadAgentStore.secret(context))
+    conn.setRequestProperty("X-Lead-Agent-Uid", LeadAgentStore.uid(context))
+    return conn
+  }
+
+  private fun readResponse(conn: HttpURLConnection): JSONObject {
+    val code = conn.responseCode
+    val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+    val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+    val json = if (text.trim().startsWith("{")) JSONObject(text) else JSONObject()
+    json.put("_http", code)
+    return json
+  }
+
+  fun get(context: Context, path: String): JSONObject {
+    val conn = connection(context, path, "GET")
+    return try {
+      readResponse(conn)
+    } finally {
+      conn.disconnect()
+    }
+  }
+
+  fun post(context: Context, path: String, body: JSONObject): JSONObject {
+    val conn = connection(context, path, "POST")
+    conn.doOutput = true
+    return try {
+      conn.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+      readResponse(conn)
+    } finally {
+      conn.disconnect()
+    }
+  }
+
+  @Suppress("DEPRECATION")
+  fun sendSms(phone: String, body: String) {
+    val mgr = SmsManager.getDefault()
+    val parts = mgr.divideMessage(body)
+    if (parts.size > 1) {
+      mgr.sendMultipartTextMessage(phone, null, parts, null, null)
+    } else {
+      mgr.sendTextMessage(phone, null, body, null, null)
+    }
+  }
+
+  fun hasSmsPermission(context: Context): Boolean {
+    return context.checkSelfPermission(Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
+  }
+
+  fun refreshCache(context: Context) {
+    val id = LeadAgentStore.businessId(context)
+    try {
+      val businesses = get(context, "/api/lead-agent/businesses")
+      val arr = businesses.optJSONArray("businesses") ?: JSONArray()
+      for (i in 0 until arr.length()) {
+        val row = arr.optJSONObject(i) ?: continue
+        if (row.optString("id") == id) {
+          LeadAgentStore.writeText(LeadAgentStore.businessFile(context), row.toString())
+          break
+        }
+      }
+    } catch (e: Exception) {
+      LeadAgentStore.log(context, "business sync failed")
+    }
+    try {
+      val leads = get(context, "/api/lead-agent/businesses/$id/leads")
+      val arr = leads.optJSONArray("leads") ?: JSONArray()
+      if (arr.length() > 0) {
+        LeadAgentStore.writeText(LeadAgentStore.leadsFile(context), arr.toString())
+      }
+    } catch (e: Exception) {
+      LeadAgentStore.log(context, "lead sync failed")
+    }
+  }
+
+  fun heartbeat(context: Context, commandId: String? = null, commandResult: String? = null): Beat {
+    val id = LeadAgentStore.businessId(context)
+    val body = JSONObject()
+      .put("running", LeadAgentStore.isEnabled(context))
+      .put("alive", true)
+      .put("sentToday", LeadAgentStore.sentToday(context))
+      .put("appVersion", BuildConfig.VERSION_NAME)
+    val last = LeadAgentStore.lastSendAtMillis(context)
+    if (last > 0) body.put("lastSendAt", isoUtc(last))
+    if (!commandId.isNullOrBlank()) {
+      body.put("commandId", commandId)
+      body.put("commandResult", commandResult ?: "acked")
+    }
+    val cached = cachedBeat(context)
+    val res = try {
+      post(context, "/api/lead-agent/businesses/$id/automation/heartbeat", body)
+    } catch (e: Exception) {
+      LeadAgentStore.log(context, "heartbeat failed")
+      return cached
+    }
+    if (res.optInt("_http") !in 200..299) return cached
+    val pending = res.optJSONObject("pendingCommand")
+    return Beat(
+      startHour = res.optInt("sendWindowStart", cached.startHour),
+      endHour = res.optInt("sendWindowEnd", cached.endHour),
+      minDelay = res.optInt("minDelayMinutes", cached.minDelay),
+      maxDelay = res.optInt("maxDelayMinutes", cached.maxDelay),
+      dailyLimit = res.optInt("dailySmsLimit", cached.dailyLimit),
+      serverSent = res.optInt("sentToday", cached.serverSent),
+      pendingAction = pending?.optString("action")?.ifBlank { null },
+      pendingId = pending?.optString("id")?.ifBlank { null },
+    )
+  }
+
+  fun applyCommand(context: Context, beat: Beat): String? {
+    val action = beat.pendingAction ?: return null
+    val id = beat.pendingId ?: return null
+    if (id == LeadAgentStore.lastAckedCommand(context)) return null
+    when (action) {
+      "stop" -> LeadAgentStore.setEnabled(context, false)
+      "start", "restart" -> LeadAgentStore.setEnabled(context, true)
+    }
+    LeadAgentStore.setAckedCommand(context, id)
+    LeadAgentStore.log(context, "command $action")
+    try {
+      heartbeat(context, id, "acked")
+    } catch (_: Exception) {
+      /* next loop retries via pending still set if ack failed; ackedCommand prevents double apply */
+    }
+    return action
+  }
+
+  fun flushInbound(context: Context) {
+    val queued = LeadAgentStore.drainInbound(context)
+    val keep = JSONArray()
+    for (i in 0 until queued.length()) {
+      val row = queued.optJSONObject(i) ?: continue
+      val ok = forwardInbound(context, row.optString("from"), row.optString("body"), enqueueOnFailure = false)
+      if (!ok) keep.put(row)
+    }
+    if (keep.length() > 0) {
+      LeadAgentStore.prefs(context).edit().putString("inboundQueue", keep.toString()).apply()
+    }
+  }
+
+  fun forwardInbound(context: Context, from: String, body: String, enqueueOnFailure: Boolean = true): Boolean {
+    if (from.isBlank() || body.isBlank()) return true
+    val id = LeadAgentStore.businessId(context)
+    return try {
+      val res = post(context, "/api/lead-agent/businesses/$id/inbound", JSONObject().put("from", from).put("body", body))
+      if (res.optInt("_http") !in 200..299) {
+        if (enqueueOnFailure) LeadAgentStore.enqueueInbound(context, from, body)
+        false
+      } else {
+        val reply = res.optString("reply")
+        if (reply.isNotBlank() && hasSmsPermission(context)) {
+          sendSms(from, reply.take(640))
+        }
+        LeadAgentStore.log(context, "inbound from $from")
+        true
+      }
+    } catch (_: Exception) {
+      if (enqueueOnFailure) LeadAgentStore.enqueueInbound(context, from, body)
+      false
+    }
+  }
+
+  fun sendNext(context: Context): Boolean {
+    if (!hasSmsPermission(context)) return false
+    val id = LeadAgentStore.businessId(context)
+    val body = JSONObject()
+    val leads = LeadAgentStore.readLeads(context)
+    if (leads.length() > 0) body.put("leads", leads)
+    val exclude = LeadAgentStore.sentPhones(context)
+    if (exclude.length() > 0) body.put("excludePhones", exclude)
+    val res = try {
+      post(context, "/api/lead-agent/businesses/$id/outbound-next", body)
+    } catch (e: Exception) {
+      LeadAgentStore.log(context, "outbound-next failed")
+      return false
+    }
+    val code = res.optInt("_http")
+    if (code == 429 || res.optBoolean("done") || code !in 200..299) {
+      LeadAgentStore.log(context, res.optString("error").ifBlank { res.optString("reason").ifBlank { "no lead ($code)" } })
+      return false
+    }
+    val phone = res.optString("phone")
+    val text = res.optString("body")
+    val leadId = res.optString("leadId")
+    if (phone.isBlank() || text.isBlank()) return false
+    sendSms(phone, text)
+    LeadAgentStore.markSent(context, phone)
+    LeadAgentStore.log(context, "sent $phone")
+    try {
+      post(
+        context,
+        "/api/lead-agent/businesses/$id/device-sent",
+        JSONObject().put("leadId", leadId).put("to", phone).put("body", text).put("automated", true),
+      )
+    } catch (_: Exception) {
+      LeadAgentStore.log(context, "device-sent retry later")
+    }
+    markLeadTexted(context, leadId, phone)
+    return true
+  }
+
+  private fun markLeadTexted(context: Context, leadId: String, phone: String) {
+    val leads = LeadAgentStore.readLeads(context)
+    var changed = false
+    for (i in 0 until leads.length()) {
+      val row = leads.optJSONObject(i) ?: continue
+      val same = (leadId.isNotBlank() && row.optString("id") == leadId) || row.optString("phone") == phone
+      if (same && row.optString("status") != "texted") {
+        row.put("status", "texted")
+        changed = true
+      }
+    }
+    if (changed) LeadAgentStore.writeText(LeadAgentStore.leadsFile(context), leads.toString())
+  }
+
+  private fun isoUtc(millis: Long): String {
+    val fmt = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", java.util.Locale.US)
+    fmt.timeZone = java.util.TimeZone.getTimeZone("UTC")
+    return fmt.format(java.util.Date(millis))
+  }
+
+  private fun cachedBeat(context: Context): Beat {
+    val obj = try {
+      val text = LeadAgentStore.businessFile(context).takeIf { it.exists() }?.readText().orEmpty()
+      if (text.startsWith("{")) JSONObject(text) else JSONObject()
+    } catch (_: Exception) {
+      JSONObject()
+    }
+    return Beat(
+      startHour = obj.optInt("sendWindowStart", 9),
+      endHour = obj.optInt("sendWindowEnd", 20),
+      minDelay = obj.optInt("minDelayMinutes", 6),
+      maxDelay = obj.optInt("maxDelayMinutes", 15),
+      dailyLimit = obj.optInt("dailySmsLimit", 40),
+      serverSent = 0,
+      pendingAction = null,
+      pendingId = null,
+    )
+  }
+}

@@ -19,6 +19,7 @@ export type Business = {
   sendWindowStart?: number;
   sendWindowEnd?: number;
   sendTimezone?: string;
+  sendWindowTimezone?: string;
   greeting?: string;
   outboundTemplate?: string;
   escalationKeywords?: string[];

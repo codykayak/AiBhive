@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
 import {
   Alert,
-  FlatList,
   Modal,
   Pressable,
+  ScrollView,
   Share,
   StyleSheet,
   Text,
@@ -149,7 +149,7 @@ export default function LeadsScreen() {
   const isOwner = workspace?.role === 'owner';
 
   return (
-    <View style={styles.container}>
+    <ScrollView style={styles.container} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
       <Text style={styles.title}>Owner list · v{Constants.expoConfig?.version || '1.1'}</Text>
       <Text style={styles.sub}>
         Import CSV or Excel (.xlsx). Columns: homeowner name, property address, phone. {newCount} ready for SMS.
@@ -179,7 +179,7 @@ export default function LeadsScreen() {
       <View style={styles.heroCard}>
         <Text style={styles.heroLabel}>Step 1 — load your list</Text>
         <Pressable
-          style={[styles.heroBtn, { backgroundColor: active?.brandColor || '#1e4d2b', opacity: canEditLeads ? 1 : 0.45 }]}
+          style={[styles.heroBtn, { opacity: canEditLeads ? 1 : 0.45 }]}
           onPress={() => canEditLeads && void pickSpreadsheet()}
           disabled={!canEditLeads}
         >
@@ -217,17 +217,16 @@ export default function LeadsScreen() {
         value={phone}
         onChangeText={setPhone}
       />
-      <Pressable style={[styles.addBtn, { backgroundColor: active?.brandColor || '#1e4d2b' }]} onPress={() => void addLead()}>
+      <Pressable style={styles.addBtn} onPress={() => void addLead()}>
         <Text style={styles.addText}>Save lead</Text>
       </Pressable>
 
-      <FlatList
-        style={styles.list}
-        data={leads}
-        keyExtractor={(item) => item.id}
-        ListHeaderComponent={<Text style={styles.section}>Loaded leads ({leads.length})</Text>}
-        renderItem={({ item }) => (
-          <View style={styles.row}>
+      <Text style={styles.section}>Loaded leads ({leads.length})</Text>
+      {leads.length === 0 ? (
+        <Text style={styles.empty}>No leads yet — tap “Choose CSV or Excel file” above.</Text>
+      ) : (
+        leads.map((item) => (
+          <View key={item.id} style={styles.row}>
             <View style={{ flex: 1 }}>
               <Text style={styles.name}>{item.name || 'Owner'}</Text>
               <Text style={styles.addr}>{item.propertyAddress || item.notes || '— missing address —'}</Text>
@@ -235,11 +234,8 @@ export default function LeadsScreen() {
               <Text style={styles.meta}>{item.status || 'new'}</Text>
             </View>
           </View>
-        )}
-        ListEmptyComponent={
-          <Text style={styles.empty}>No leads yet — tap “Choose CSV or Excel file” above.</Text>
-        }
-      />
+        ))
+      )}
 
       <Modal visible={shareOpen} animationType="slide" transparent>
         <View style={styles.modalOverlay}>
@@ -254,10 +250,7 @@ export default function LeadsScreen() {
               value={inviteEmail}
               onChangeText={setInviteEmail}
             />
-            <Pressable
-              style={[styles.heroBtn, { backgroundColor: active?.brandColor || '#1e4d2b' }]}
-              onPress={() => void sendInvite()}
-            >
+            <Pressable style={styles.heroBtn} onPress={() => void sendInvite()}>
               <Text style={styles.heroBtnText}>Send invite & share</Text>
             </Pressable>
             <Pressable style={styles.heroBtnSecondary} onPress={() => setShareOpen(false)}>
@@ -277,10 +270,7 @@ export default function LeadsScreen() {
             value={pasteText}
             onChangeText={setPasteText}
           />
-          <Pressable
-            style={[styles.heroBtn, { backgroundColor: active?.brandColor || '#1e4d2b' }]}
-            onPress={() => void finishImport(parseLeadCsv(pasteText))}
-          >
+          <Pressable style={styles.heroBtn} onPress={() => void finishImport(parseLeadCsv(pasteText))}>
             <Text style={styles.heroBtnText}>Import pasted rows</Text>
           </Pressable>
           <Pressable style={styles.heroBtnSecondary} onPress={() => setPasteOpen(false)}>
@@ -288,17 +278,18 @@ export default function LeadsScreen() {
           </Pressable>
         </View>
       </Modal>
-    </View>
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, padding: 16, paddingTop: 48, backgroundColor: '#f0f4f8' },
+  container: { flex: 1, backgroundColor: '#f0f4f8' },
+  content: { padding: 16, paddingTop: 24, paddingBottom: 48 },
   title: { fontSize: 24, fontWeight: '800', color: '#111' },
   sub: { color: '#475569', marginTop: 6, marginBottom: 12, lineHeight: 20 },
   shareRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 8 },
-  shareChip: { backgroundColor: '#1e4d2b', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8 },
-  shareChipText: { color: '#fff', fontWeight: '700', fontSize: 13 },
+  shareChip: { backgroundColor: '#0a0a0a', borderWidth: 1, borderColor: '#F5A623', paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8 },
+  shareChipText: { color: '#F5A623', fontWeight: '700', fontSize: 13 },
   shareChipSecondary: {
     borderWidth: 1,
     borderColor: '#1e4d2b',
@@ -317,8 +308,8 @@ const styles = StyleSheet.create({
     borderColor: '#1e4d2b',
   },
   heroLabel: { fontWeight: '800', color: '#1e4d2b', marginBottom: 10 },
-  heroBtn: { padding: 14, borderRadius: 10, alignItems: 'center', marginBottom: 8 },
-  heroBtnText: { color: '#fff', fontWeight: '800', fontSize: 16 },
+  heroBtn: { padding: 14, borderRadius: 10, alignItems: 'center', marginBottom: 8, backgroundColor: '#0a0a0a', borderWidth: 1, borderColor: '#F5A623' },
+  heroBtnText: { color: '#F5A623', fontWeight: '800', fontSize: 16 },
   heroBtnSecondary: {
     padding: 12,
     borderRadius: 10,
@@ -347,8 +338,8 @@ const styles = StyleSheet.create({
     marginBottom: 8,
     backgroundColor: '#fff',
   },
-  addBtn: { padding: 12, borderRadius: 8, alignItems: 'center', marginBottom: 8 },
-  addText: { color: '#fff', fontWeight: '700' },
+  addBtn: { padding: 12, borderRadius: 8, alignItems: 'center', marginBottom: 8, backgroundColor: '#0a0a0a', borderWidth: 1, borderColor: '#F5A623' },
+  addText: { color: '#F5A623', fontWeight: '700' },
   list: { flex: 1, marginTop: 8 },
   row: { backgroundColor: '#fff', padding: 12, borderRadius: 10, marginBottom: 8 },
   name: { fontWeight: '700' },

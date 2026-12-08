@@ -51,9 +51,7 @@ if (firebaseGzUrl) {
   manifest.firebaseGzUrl = firebaseGzUrl;
 }
 
-manifest.releaseNotes =
-  manifest.releaseNotes ||
-  `v${version} — MacroREI Lead Agent: owner lists, paced SMS (Android), Grok on macrorei.com, team workspace sharing.`;
+manifest.releaseNotes = `${version} (versionCode ${versionCode}) — Unattended MacroREI SMS from boot, Pacific daily cap (midnight), remote start/stop. One-time Allow and start, then no interaction.`;
 
 fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 console.log('Updated', manifestPath);

@@ -52,13 +52,9 @@ const gzRef = ref(storage, `leads/${sessionId}/aibhive-lead-agent.apk.gz`);
 await uploadBytes(gzRef, gz, { contentType: 'application/gzip' });
 const gzUrl = await getDownloadURL(gzRef);
 
-// Stable mirror path (requires storage.rules mobile/* deploy)
-try {
-  const mirrorRef = ref(storage, 'mobile/aibhive-lead-agent.apk');
-  await uploadBytes(mirrorRef, apk, { contentType: 'application/vnd.android.package-archive' });
-} catch (e) {
-  console.warn('mobile/ mirror upload skipped:', e?.message || e);
-}
+const mirrorRef = ref(storage, 'mobile/aibhive-lead-agent.apk');
+await uploadBytes(mirrorRef, apk, { contentType: 'application/vnd.android.package-archive' });
+console.log('FIREBASE_MIRROR_PATH=mobile/aibhive-lead-agent.apk');
 
 console.log('FIREBASE_APK_URL=' + firebaseApkUrl);
 console.log('FIREBASE_GZ_URL=' + gzUrl);

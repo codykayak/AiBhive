@@ -18,6 +18,7 @@ export const DEFAULT_BUSINESSES = [
     sendWindowStart: 9,
     sendWindowEnd: 20,
     sendTimezone: 'America/Los_Angeles',
+    sendWindowTimezone: 'America/Los_Angeles',
     outreachMaxOwnerTouches: 2,
     outreachMinHoursBetweenTouches: 48,
     outreachRelativeCooldownHours: 72,
@@ -60,6 +61,7 @@ Always be respectful, short, and one question at a time. Honor STOP/UNSUBSCRIBE 
     sendWindowStart: 9,
     sendWindowEnd: 17,
     sendTimezone: 'America/Los_Angeles',
+    sendWindowTimezone: 'America/Los_Angeles',
     greeting:
       'Hi, this is ManyDoors AI property management. We help owners and managers with rent roll, maintenance dispatch, and portfolio reporting. How can we help today?',
     escalationKeywords: ['demo', 'pricing', 'contract', 'onboard', 'portfolio'],
@@ -86,6 +88,7 @@ Tone: professional, concise, helpful. Not aggressive sales.`,
     sendWindowStart: 8,
     sendWindowEnd: 19,
     sendTimezone: 'America/Los_Angeles',
+    sendWindowTimezone: 'America/Los_Angeles',
     greeting:
       'Hi, this is AiBhive Pros — we help trade shops with dispatch, Diagnose app, and field playbooks. What trade are you in and what can we help with?',
     escalationKeywords: ['demo', 'signup', 'trial', 'dispatch', 'appointment'],
