@@ -7,6 +7,46 @@
 
 export const DEFAULT_TIMEOUT_MS = 12_000;
 
+/** The startup gate. Receive, read, and notifications are optional and are not part of this check. */
+export const REQUIRED_SEND_PERMISSION = 'SEND_SMS' as const;
+
+export type SendSmsStatus = 'granted' | 'denied' | 'never_ask_again';
+
+export const RESTRICTED_SETTINGS_MESSAGE =
+  'Android blocked SMS for this installed app. Open App info, tap the three-dot menu, and choose Allow restricted settings. Then return and tap Allow and start once.';
+
+/**
+ * Decide whether this pass may show the system Allow dialog.
+ * Resume and first paint pass fromUserTap false, so they can never re-request.
+ * never_ask_again, or two denials, stops asking and sends the user to App info.
+ */
+export function decideSendSmsGate(input: {
+  status: SendSmsStatus;
+  denialCount: number;
+  fromUserTap: boolean;
+}): { request: boolean; needsSettings: boolean; canStart: boolean; message: string } {
+  if (input.status === 'granted') {
+    return { request: false, needsSettings: false, canStart: true, message: '' };
+  }
+  if (input.status === 'never_ask_again' || input.denialCount >= 2) {
+    return {
+      request: false,
+      needsSettings: true,
+      canStart: false,
+      message: RESTRICTED_SETTINGS_MESSAGE,
+    };
+  }
+  if (!input.fromUserTap) {
+    return {
+      request: false,
+      needsSettings: false,
+      canStart: false,
+      message: 'Tap Allow and start to allow Send SMS.',
+    };
+  }
+  return { request: true, needsSettings: false, canStart: false, message: '' };
+}
+
 export type ItemStatus =
   | 'unknown'
   | 'checking'

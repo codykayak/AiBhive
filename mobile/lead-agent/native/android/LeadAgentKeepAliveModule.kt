@@ -32,6 +32,12 @@ class LeadAgentKeepAliveModule(private val reactContext: ReactApplicationContext
   }
 
   @ReactMethod
+  fun setPermissionReport(json: String?) {
+    if (json.isNullOrBlank()) return
+    LeadAgentStore.setPermissionReport(reactContext, json)
+  }
+
+  @ReactMethod
   fun cacheBusiness(json: String?) {
     if (json.isNullOrBlank()) return
     LeadAgentStore.writeText(LeadAgentStore.businessFile(reactContext), json)

@@ -48,6 +48,24 @@ function lastTestPayload(business, command) {
   };
 }
 
+function sanitizePermissionReport(raw) {
+  let value = raw;
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return null;
+    }
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const out = {};
+  for (const key of ['SEND_SMS', 'RECEIVE_SMS', 'READ_SMS', 'POST_NOTIFICATIONS', 'denialCount', 'at']) {
+    if (value[key] == null) continue;
+    out[key] = String(value[key]).slice(0, 40);
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 function newerIso(a, b) {
   const ta = Date.parse(a || '') || 0;
   const tb = Date.parse(b || '') || 0;
@@ -93,8 +111,10 @@ export function automationStatusPayload(business, businessId) {
           sentToday: Number(heartbeat.sentToday || 0),
           appVersion: heartbeat.appVersion || null,
           at,
+          permissions: heartbeat.permissions || null,
         }
       : null,
+    permissions: heartbeat?.permissions || null,
     lastTest: lastTestPayload(business, commandForTest),
   };
 }
@@ -192,6 +212,7 @@ export async function recordAutomationHeartbeat(db, { uid, businessId, body = {}
     sentToday: Number.isFinite(Number(body.sentToday)) ? Number(body.sentToday) : 0,
     appVersion: String(body.appVersion || '').slice(0, 40) || null,
     at: nowIso,
+    permissions: sanitizePermissionReport(body.permissions),
   };
   const patch = {
     automationHeartbeat: heartbeat,

@@ -132,6 +132,16 @@ object LeadAgentApi {
       body.put("commandResult", commandResult ?: "acked")
       if (!commandError.isNullOrBlank()) body.put("commandError", commandError.take(300))
     }
+    val report = LeadAgentStore.permissionReport(context)
+    if (report.startsWith("{")) {
+      try {
+        body.put("permissions", JSONObject(report))
+      } catch (_: Exception) {
+        body.put("permissions", JSONObject().put("SEND_SMS", if (hasSmsPermission(context)) "granted" else "denied"))
+      }
+    } else {
+      body.put("permissions", JSONObject().put("SEND_SMS", if (hasSmsPermission(context)) "granted" else "denied"))
+    }
     val cached = cachedBeat(context)
     val res = try {
       post(context, "/api/lead-agent/businesses/$id/automation/heartbeat", body)

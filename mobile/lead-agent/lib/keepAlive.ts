@@ -32,6 +32,7 @@ type NativeKeepAlive = {
   openBatterySettings: () => void;
   openExactAlarmSettings: () => void;
   openAppSettings?: () => void;
+  setPermissionReport?: (json: string) => void;
 };
 
 export const KeepAlive: NativeKeepAlive | null =

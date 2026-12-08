@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+  decideSendSmsGate,
   permissionFlags,
   refreshOptionalGrants,
   runAllowAndStart,
@@ -20,6 +21,27 @@ const denied: PermissionFlags = {
   READ_SMS: false,
   POST_NOTIFICATIONS: false,
 };
+
+test('the send-SMS gate never requests on resume, and stops after never_ask_again or two denials', () => {
+  assert.deepEqual(decideSendSmsGate({ status: 'denied', denialCount: 0, fromUserTap: false }), {
+    request: false,
+    needsSettings: false,
+    canStart: false,
+    message: 'Tap Allow and start to allow Send SMS.',
+  });
+  assert.equal(decideSendSmsGate({ status: 'denied', denialCount: 0, fromUserTap: true }).request, true);
+  assert.equal(decideSendSmsGate({ status: 'denied', denialCount: 1, fromUserTap: true }).request, true);
+  const blocked = decideSendSmsGate({ status: 'denied', denialCount: 2, fromUserTap: true });
+  assert.equal(blocked.request, false);
+  assert.equal(blocked.needsSettings, true);
+  const stuck = decideSendSmsGate({ status: 'never_ask_again', denialCount: 0, fromUserTap: true });
+  assert.equal(stuck.request, false);
+  assert.equal(stuck.needsSettings, true);
+  assert.match(stuck.message, /Allow restricted settings/);
+  const granted = decideSendSmsGate({ status: 'granted', denialCount: 2, fromUserTap: false });
+  assert.equal(granted.canStart, true);
+  assert.equal(granted.request, false);
+});
 
 test('permissionFlags accepts Android permission names and granted booleans', () => {
   assert.deepEqual(

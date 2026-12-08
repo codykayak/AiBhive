@@ -4,14 +4,16 @@ import { ActivityIndicator, AppState, Pressable, StyleSheet, Text, View } from '
 import { AMBER, INK } from './brand';
 import { KeepAlive, syncNativeSnapshot } from './keepAlive';
 import {
+  decideSendSmsGate,
   emptyItems,
   refreshOptionalGrants,
+  RESTRICTED_SETTINGS_MESSAGE,
   runAllowAndStart,
   withTimeout,
   type OnboardingState,
-  type RequestGate,
+  type SendSmsStatus,
 } from './onboardingMachine';
-import { readPermissionFlags, requestPermissionFlags } from './permissions';
+import { readPermissionFlags, readSendSmsStatus, requestOptionalPermission, requestSendSmsOnly } from './permissions';
 
 const ONBOARDED_KEY = 'leadagent.onboarded';
 const SPINNER_GUARD_MS = 15_000;
@@ -28,6 +30,7 @@ const idleState = (): OnboardingState => ({
 function statusWord(status: string) {
   if (status === 'granted') return 'allowed';
   if (status === 'denied') return 'not allowed';
+  if (status === 'never_ask_again') return 'blocked';
   if (status === 'timeout') return 'timed out';
   if (status === 'error') return 'error';
   if (status === 'checking' || status === 'pending') return 'checking';
@@ -46,29 +49,57 @@ const ROWS: { key: keyof OnboardingState['items']; label: string }[] = [
   { key: 'heartbeat', label: 'Server heartbeat' },
 ];
 
+async function publishPermissionReport(status: SendSmsStatus, denialCount: number) {
+  const payload = JSON.stringify({
+    SEND_SMS: status,
+    denialCount,
+    at: new Date().toISOString(),
+  });
+  try {
+    KeepAlive?.setPermissionReport?.(payload);
+  } catch {
+    /* the next heartbeat still reports Send SMS from the native permission check */
+  }
+}
+
 export function OnboardingScreen({ onDone }: { onDone: () => void }) {
   const [state, setState] = useState<OnboardingState>(idleState);
-  const gate = useRef<RequestGate>({ open: false });
+  const [needsSettings, setNeedsSettings] = useState(false);
+  const [permLog, setPermLog] = useState<string[]>([]);
   const busy = useRef(false);
+  const started = useRef(false);
+  const denials = useRef(0);
+  const lastResult = useRef<SendSmsStatus>('denied');
   const connected = useRef(false);
   connected.current = state.connected;
+
+  const logPerm = (line: string) => {
+    setPermLog((prev) => [...prev, line].slice(-8));
+  };
 
   const publish = (next: OnboardingState) => {
     connected.current = next.connected;
     setState(next);
   };
 
-  const run = async () => {
-    if (busy.current) return;
-    busy.current = true;
+  const startOutreach = async () => {
+    if (started.current) return;
+    started.current = true;
+    setState((prev) => ({ ...prev, smsGranted: true, items: { ...prev.items, sendSms: 'granted' } }));
     try {
       await runAllowAndStart({
         timeoutMs: 12_000,
         heartbeatWaitMs: 15_000,
         pollMs: 700,
-        gate: gate.current,
-        check: readPermissionFlags,
-        request: requestPermissionFlags,
+        check: async () => ({
+          SEND_SMS: true,
+          RECEIVE_SMS: false,
+          READ_SMS: false,
+          POST_NOTIFICATIONS: false,
+        }),
+        request: async () => {
+          throw new Error('Send SMS was already granted. This screen does not ask again.');
+        },
         onUpdate: publish,
         startService: async () => {
           try {
@@ -90,34 +121,93 @@ export function OnboardingScreen({ onDone }: { onDone: () => void }) {
         },
       });
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Something went wrong. Tap Retry.';
-      publish({
-        ...idleState(),
-        phase: 'error',
+      started.current = false;
+      const message = error instanceof Error ? error.message : 'Could not start outreach';
+      publish({ ...idleState(), phase: 'error', spinner: false, smsGranted: true, error: message });
+    }
+  };
+
+  const applyCheckedStatus = async (status: SendSmsStatus, fromUserTap: boolean) => {
+    const decision = decideSendSmsGate({ status, denialCount: denials.current, fromUserTap });
+    const flags = await readPermissionFlags().catch(() => null);
+    setNeedsSettings(decision.needsSettings);
+    setState((prev) => ({
+      ...prev,
+      smsGranted: decision.canStart,
+      error: decision.message || prev.error,
+      items: {
+        ...prev.items,
+        sendSms: status === 'granted' ? 'granted' : status === 'never_ask_again' ? 'denied' : 'denied',
+        receiveSms: flags?.RECEIVE_SMS ? 'granted' : 'skipped',
+        readSms: flags?.READ_SMS ? 'granted' : 'skipped',
+        notifications: flags?.POST_NOTIFICATIONS ? 'granted' : 'skipped',
+      },
+    }));
+    if (decision.canStart) await startOutreach();
+    return decision;
+  };
+
+  const allowAndStart = async () => {
+    if (busy.current || needsSettings) return;
+    busy.current = true;
+    setState((prev) => ({ ...prev, spinner: true, error: '' }));
+    try {
+      const before = await withTimeout(readSendSmsStatus(), 8_000, 'Permission check');
+      logPerm(`check SEND_SMS=${before}`);
+      await publishPermissionReport(before, denials.current);
+      const decision = decideSendSmsGate({ status: before, denialCount: denials.current, fromUserTap: true });
+      if (!decision.request) {
+        setState((prev) => ({ ...prev, spinner: false, error: decision.message }));
+        setNeedsSettings(decision.needsSettings);
+        if (decision.canStart) await startOutreach();
+        return;
+      }
+      const result = await withTimeout(requestSendSmsOnly(), 12_000, 'Permission request');
+      lastResult.current = result;
+      logPerm(`request SEND_SMS=${result}`);
+      if (result !== 'granted') denials.current += 1;
+      await publishPermissionReport(result, denials.current);
+      const after = decideSendSmsGate({ status: result, denialCount: denials.current, fromUserTap: false });
+      setNeedsSettings(after.needsSettings);
+      setState((prev) => ({
+        ...prev,
         spinner: false,
-        error: message,
-      });
+        smsGranted: after.canStart,
+        error: after.needsSettings ? RESTRICTED_SETTINGS_MESSAGE : result === 'granted' ? '' : 'Send SMS was not allowed. Tap Allow and start once more.',
+        items: { ...prev.items, sendSms: result === 'granted' ? 'granted' : 'denied' },
+      }));
+      if (after.canStart) await startOutreach();
+    } catch (error) {
+      const coded = error as Error & { code?: string };
+      const message =
+        coded?.code === 'IN_FLIGHT'
+          ? 'The Allow dialog is already open. Tap Allow on it. This screen will not open another one.'
+          : coded?.code === 'TIMEOUT'
+            ? 'The Allow dialog timed out. If it is still up, tap Allow there. This screen will not open another one.'
+            : coded?.message || 'Could not request Send SMS';
+      logPerm(`error ${message}`);
+      setState((prev) => ({ ...prev, spinner: false, phase: 'error', error: message }));
     } finally {
       busy.current = false;
     }
   };
 
-  const refreshOptional = async () => {
-    const keepAlive = KeepAlive;
-    if (!keepAlive) return;
-    try {
-      const optional = await refreshOptionalGrants({
-        timeoutMs: 8_000,
-        battery: () => keepAlive.isIgnoringBatteryOptimizations(),
-        alarms: () => keepAlive.canScheduleExactAlarms(),
-      });
+  const skipOptional = async () => {
+    const status = await readSendSmsStatus().catch(() => 'denied' as const);
+    if (status !== 'granted') {
       setState((prev) => ({
         ...prev,
-        items: { ...prev.items, battery: optional.battery, alarms: optional.alarms },
+        error: needsSettings ? RESTRICTED_SETTINGS_MESSAGE : 'Send SMS is still required. Optional permissions can be skipped after that.',
       }));
+      return;
+    }
+    void startOutreach();
+    try {
+      await AsyncStorage.setItem(ONBOARDED_KEY, '1');
+      onDone();
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Could not read battery or alarm settings';
-      setState((prev) => ({ ...prev, error: prev.error || message }));
+      const message = error instanceof Error ? error.message : 'Could not save setup';
+      setState((prev) => ({ ...prev, error: message }));
     }
   };
 
@@ -125,34 +215,21 @@ export function OnboardingScreen({ onDone }: { onDone: () => void }) {
     let cancelled = false;
     void (async () => {
       try {
-        const flags = await withTimeout(readPermissionFlags(), 12_000, 'Permission check');
+        const status = await withTimeout(readSendSmsStatus(), 8_000, 'Permission check');
         if (cancelled) return;
-        if (flags.SEND_SMS) {
-          await run();
-          return;
-        }
-        setState((prev) => ({
-          ...prev,
-          phase: 'idle',
-          spinner: false,
-          items: {
-            ...prev.items,
-            sendSms: 'denied',
-            receiveSms: flags.RECEIVE_SMS ? 'granted' : 'denied',
-            readSms: flags.READ_SMS ? 'granted' : 'denied',
-            notifications: flags.POST_NOTIFICATIONS ? 'granted' : 'denied',
-          },
-        }));
+        logPerm(`open SEND_SMS=${status}`);
+        await publishPermissionReport(status, denials.current);
+        if (status === 'granted') await startOutreach();
       } catch (error) {
         if (cancelled) return;
-        const message = error instanceof Error ? error.message : 'Could not read permissions';
-        setState((prev) => ({ ...prev, phase: 'error', spinner: false, error: message }));
+        const message = error instanceof Error ? error.message : 'Could not read Send SMS';
+        setState((prev) => ({ ...prev, spinner: false, error: message }));
       }
     })();
     return () => {
       cancelled = true;
     };
-    // run is stable enough for the first mount; retries go through the button
+    // Check once on open. Do not request here.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -165,7 +242,7 @@ export function OnboardingScreen({ onDone }: { onDone: () => void }) {
               ...prev,
               spinner: false,
               phase: prev.connected ? prev.phase : 'error',
-              error: prev.error || 'This step timed out after 15 seconds. Tap Retry.',
+              error: prev.error || 'This step timed out after 15 seconds.',
             }
           : prev,
       );
@@ -177,15 +254,26 @@ export function OnboardingScreen({ onDone }: { onDone: () => void }) {
     const sub = AppState.addEventListener('change', (next) => {
       if (next !== 'active') return;
       void (async () => {
-        await refreshOptional();
-        if (connected.current || busy.current) return;
-        try {
-          const flags = await withTimeout(readPermissionFlags(), 8_000, 'Permission check');
-          if (flags.SEND_SMS) await run();
-        } catch (error) {
-          const message = error instanceof Error ? error.message : 'Could not recheck permissions';
-          setState((prev) => ({ ...prev, spinner: false, error: prev.error || message }));
+        const keepAlive = KeepAlive;
+        if (keepAlive) {
+          const optional = await refreshOptionalGrants({
+            timeoutMs: 4_000,
+            battery: () => keepAlive.isIgnoringBatteryOptimizations(),
+            alarms: () => keepAlive.canScheduleExactAlarms(),
+          }).catch(() => null);
+          if (optional) {
+            setState((prev) => ({
+              ...prev,
+              items: { ...prev.items, battery: optional.battery, alarms: optional.alarms },
+            }));
+          }
         }
+        const checked = await readSendSmsStatus().catch(() => null);
+        if (!checked) return;
+        const status: SendSmsStatus =
+          checked === 'granted' ? 'granted' : lastResult.current === 'never_ask_again' ? 'never_ask_again' : 'denied';
+        logPerm(`resume SEND_SMS=${status}`);
+        await applyCheckedStatus(status, false);
       })();
     });
     return () => sub.remove();
@@ -198,6 +286,20 @@ export function OnboardingScreen({ onDone }: { onDone: () => void }) {
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Could not save setup';
       setState((prev) => ({ ...prev, spinner: false, error: message }));
+    }
+  };
+
+  const askOptional = async (which: 'RECEIVE_SMS' | 'READ_SMS' | 'POST_NOTIFICATIONS', key: 'receiveSms' | 'readSms' | 'notifications') => {
+    try {
+      const result = await withTimeout(requestOptionalPermission(which), 12_000, which);
+      logPerm(`request ${which}=${result}`);
+      setState((prev) => ({
+        ...prev,
+        items: { ...prev.items, [key]: result === 'granted' ? 'granted' : 'denied' },
+      }));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : `Could not request ${which}`;
+      setState((prev) => ({ ...prev, error: message }));
     }
   };
 
@@ -233,11 +335,12 @@ export function OnboardingScreen({ onDone }: { onDone: () => void }) {
       <Text style={styles.kicker}>AiBhive Lead Agent</Text>
       <Text style={styles.title}>Enable unattended outreach</Text>
       <Text style={styles.body}>
-        Weekday texts start at 9:00 AM Pacific. Weekend texts start at 11:00 AM. Sending stops by 8:00 PM. You do not
-        need to sign in.
+        Weekday texts start at 9:00 AM Pacific. Weekend texts start at 11:00 AM. Sending stops by 8:00 PM. Only Send
+        SMS is required. You do not need to sign in.
       </Text>
       {state.connected ? <Text style={styles.ok}>Connected to server ✓</Text> : null}
-      {state.error ? <Text style={styles.error}>{state.error}</Text> : null}
+      {needsSettings ? <Text style={styles.error}>{RESTRICTED_SETTINGS_MESSAGE}</Text> : null}
+      {!needsSettings && state.error ? <Text style={styles.error}>{state.error}</Text> : null}
       {state.spinner ? (
         <View style={styles.spinRow}>
           <ActivityIndicator color={AMBER} />
@@ -250,25 +353,33 @@ export function OnboardingScreen({ onDone }: { onDone: () => void }) {
             {row.label}: {statusWord(state.items[row.key])}
           </Text>
         ))}
+        {permLog.map((line, index) => (
+          <Text key={`${line}-${index}`} style={styles.row}>
+            {line}
+          </Text>
+        ))}
       </View>
-      {state.connected ? (
-        <Pressable style={styles.btn} onPress={() => void finish()}>
-          <Text style={styles.btnText}>Continue</Text>
+      {needsSettings ? (
+        <Pressable style={styles.btn} onPress={openSettings}>
+          <Text style={styles.btnText}>Open app settings</Text>
         </Pressable>
       ) : (
-        <Pressable style={styles.btn} onPress={() => void run()}>
-          <Text style={styles.btnText}>{state.phase === 'idle' ? 'Allow and start' : 'Retry'}</Text>
+        <Pressable style={styles.btn} onPress={() => void allowAndStart()}>
+          <Text style={styles.btnText}>Allow and start</Text>
         </Pressable>
       )}
+      <Pressable style={styles.secondaryWide} onPress={() => void (state.connected ? finish() : skipOptional())}>
+        <Text style={styles.secondaryText}>Skip optional / Continue</Text>
+      </Pressable>
       <View style={styles.secondaryRow}>
+        <Pressable style={styles.secondary} onPress={() => void askOptional('RECEIVE_SMS', 'receiveSms')}>
+          <Text style={styles.secondaryText}>Receive</Text>
+        </Pressable>
         <Pressable style={styles.secondary} onPress={openBattery}>
           <Text style={styles.secondaryText}>Battery</Text>
         </Pressable>
         <Pressable style={styles.secondary} onPress={openAlarms}>
           <Text style={styles.secondaryText}>Alarms</Text>
-        </Pressable>
-        <Pressable style={styles.secondary} onPress={openSettings}>
-          <Text style={styles.secondaryText}>App settings</Text>
         </Pressable>
       </View>
     </View>
@@ -296,6 +407,14 @@ const styles = StyleSheet.create({
   row: { color: '#cbd5e1', fontSize: 14, lineHeight: 22 },
   btn: { marginTop: 22, backgroundColor: AMBER, borderRadius: 14, paddingVertical: 16, alignItems: 'center' },
   btnText: { color: INK, fontWeight: '800', fontSize: 18 },
+  secondaryWide: {
+    marginTop: 10,
+    borderColor: '#334155',
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingVertical: 12,
+    alignItems: 'center',
+  },
   secondaryRow: { flexDirection: 'row', gap: 8, marginTop: 12 },
   secondary: { flex: 1, borderColor: '#334155', borderWidth: 1, borderRadius: 12, paddingVertical: 10, alignItems: 'center' },
   secondaryText: { color: '#e2e8f0', fontWeight: '700', fontSize: 12 },

@@ -161,6 +161,12 @@ object LeadAgentStore {
     p.edit().putString("inboundQueue", arr.toString()).apply()
   }
 
+  fun setPermissionReport(context: Context, json: String) {
+    prefs(context).edit().putString("permReport", json.take(800)).commit()
+  }
+
+  fun permissionReport(context: Context): String = prefs(context).getString("permReport", "").orEmpty()
+
   fun clearHeartbeat(context: Context) {
     prefs(context).edit()
       .putBoolean("hbOk", false)
