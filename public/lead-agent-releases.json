@@ -1,12 +1,12 @@
 {
-  "shippedNativeVersion": "1.5.0",
-  "versionCode": 11,
-  "sourceVersion": "1.5.0",
+  "shippedNativeVersion": "1.6.0",
+  "versionCode": 12,
+  "sourceVersion": "1.6.0",
   "appName": "AiBhive Lead Agent",
-  "downloadUrl": "https://firebasestorage.googleapis.com/v0/b/gen-lang-client-0787280773.firebasestorage.app/o/leads%2Flead-agent-apk-1796704975913%2Faibhive-lead-agent.apk?alt=media&token=50f1c8bb-1a76-4ffd-84fd-1e4bb200877c",
-  "fullApkUrl": "https://firebasestorage.googleapis.com/v0/b/gen-lang-client-0787280773.firebasestorage.app/o/leads%2Flead-agent-apk-1796704975913%2Faibhive-lead-agent.apk?alt=media&token=50f1c8bb-1a76-4ffd-84fd-1e4bb200877c",
-  "releaseNotes": "1.5.0 (versionCode 11) — Unattended MacroREI SMS from boot, Pacific daily cap (midnight), remote start/stop. One-time Allow and start, then no interaction.",
-  "publishedAt": "2026-12-08T04:43:01.663Z",
-  "firebaseApkUrl": "https://firebasestorage.googleapis.com/v0/b/gen-lang-client-0787280773.firebasestorage.app/o/leads%2Flead-agent-apk-1796704975913%2Faibhive-lead-agent.apk?alt=media&token=50f1c8bb-1a76-4ffd-84fd-1e4bb200877c",
-  "firebaseGzUrl": "https://firebasestorage.googleapis.com/v0/b/gen-lang-client-0787280773.firebasestorage.app/o/leads%2Flead-agent-apk-1796704975913%2Faibhive-lead-agent.apk.gz?alt=media&token=80c26904-90ec-485e-af8a-5242fad5754a"
+  "downloadUrl": "https://firebasestorage.googleapis.com/v0/b/gen-lang-client-0787280773.firebasestorage.app/o/leads%2Flead-agent-apk-1796716186048%2Faibhive-lead-agent.apk?alt=media&token=98d7fbb5-03bd-43c6-9c53-41b09d3f8a71",
+  "fullApkUrl": "https://firebasestorage.googleapis.com/v0/b/gen-lang-client-0787280773.firebasestorage.app/o/leads%2Flead-agent-apk-1796716186048%2Faibhive-lead-agent.apk?alt=media&token=98d7fbb5-03bd-43c6-9c53-41b09d3f8a71",
+  "releaseNotes": "1.6.0 (versionCode 12) — Allow and start cannot hang. Heartbeat on service start. Weekday first text 9 AM Pacific, weekends 11 AM, stop by 8 PM. Remote test text to the owner number.",
+  "publishedAt": "2026-12-08T07:49:54.606Z",
+  "firebaseApkUrl": "https://firebasestorage.googleapis.com/v0/b/gen-lang-client-0787280773.firebasestorage.app/o/leads%2Flead-agent-apk-1796716186048%2Faibhive-lead-agent.apk?alt=media&token=98d7fbb5-03bd-43c6-9c53-41b09d3f8a71",
+  "firebaseGzUrl": "https://firebasestorage.googleapis.com/v0/b/gen-lang-client-0787280773.firebasestorage.app/o/leads%2Flead-agent-apk-1796716186048%2Faibhive-lead-agent.apk.gz?alt=media&token=634f3845-30ae-42f3-8f9b-95c7dce1b8c8"
 }
