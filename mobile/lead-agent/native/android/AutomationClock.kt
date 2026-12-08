@@ -5,9 +5,9 @@ import java.util.TimeZone
 
 /**
  * Pacific schedule for unattended outreach.
- * The process wakes at 6:00 AM America/Los_Angeles. The first SMS waits for the business
- * send window (default 9:00) and never before 8:00 (TCPA). Sending stops by the business
- * end hour, capped at 8:00 PM.
+ * The process wakes at 6:00 AM America/Los_Angeles. The first SMS waits for 9:00 on
+ * weekdays and 11:00 on Saturday and Sunday, and never before 8:00 (TCPA).
+ * Sending stops by the business end hour, capped at 8:00 PM.
  */
 object AutomationClock {
   const val ZONE_ID = "America/Los_Angeles"
@@ -27,6 +27,15 @@ object AutomationClock {
   }
 
   fun hour(cal: Calendar = now()): Int = cal.get(Calendar.HOUR_OF_DAY)
+
+  fun isWeekend(cal: Calendar = now()): Boolean {
+    val day = cal.get(Calendar.DAY_OF_WEEK)
+    return day == Calendar.SATURDAY || day == Calendar.SUNDAY
+  }
+
+  fun effectiveStart(startHour: Int, startHourWeekend: Int, cal: Calendar = now()): Int {
+    return if (isWeekend(cal)) clampStart(startHourWeekend) else clampStart(startHour)
+  }
 
   fun millisUntil(hour: Int, minute: Int = 0, from: Calendar = now()): Long {
     val target = from.clone() as Calendar
@@ -59,9 +68,10 @@ object AutomationClock {
     minDelayMin: Int,
     maxDelayMin: Int,
     nextEligibleAt: Long = 0L,
+    startHourWeekend: Int = 11,
     nowCal: Calendar = now(),
   ): Decision {
-    val start = clampStart(startHour)
+    val start = effectiveStart(startHour, startHourWeekend, nowCal)
     val end = clampEnd(start, endHour)
     val hourNow = hour(nowCal)
     if (hourNow < WAKE_HOUR) {

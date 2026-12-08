@@ -1,11 +1,17 @@
 /** Remote start/stop/restart + device heartbeat for phone-mode outreach. */
 import { randomUUID } from 'node:crypto';
 import { FieldValue } from 'firebase-admin/firestore';
-import { getSentTodayLocal, sendWindowBounds, todayKey, businessTimezone } from './automation.js';
+import {
+  businessTimezone,
+  getSentTodayLocal,
+  resolveTestSend,
+  sendWindowSettings,
+  todayKey,
+} from './automation.js';
 
 const COL = 'lead_agent_workspaces';
 const SILENT_AFTER_MS = 3 * 60 * 1000;
-const ACTIONS = new Set(['start', 'restart', 'stop']);
+const ACTIONS = new Set(['start', 'restart', 'stop', 'test']);
 
 function businessRef(db, uid, businessId) {
   return db.collection(COL).doc(uid).collection('businesses').doc(businessId);
@@ -21,7 +27,43 @@ function publicCommand(command) {
     requestedBy: command.requestedBy || null,
     ackedAt: command.ackedAt || null,
     ackResult: command.ackResult || null,
+    ackDetail: command.ackDetail || null,
+    to: command.testTo || null,
+    body: command.testBody || null,
   };
+}
+
+function lastTestPayload(business, command) {
+  const saved = business?.automationLastTest;
+  if (saved && typeof saved === 'object') return saved;
+  if (command?.action !== 'test') return null;
+  return {
+    id: command.id,
+    status: command.status || 'pending',
+    result: command.ackResult || null,
+    error: command.ackDetail || null,
+    at: command.ackedAt || command.requestedAt || null,
+    to: command.testTo || null,
+    body: command.testBody || null,
+  };
+}
+
+function sanitizePermissionReport(raw) {
+  let value = raw;
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return null;
+    }
+  }
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const out = {};
+  for (const key of ['SEND_SMS', 'RECEIVE_SMS', 'READ_SMS', 'POST_NOTIFICATIONS', 'denialCount', 'at']) {
+    if (value[key] == null) continue;
+    out[key] = String(value[key]).slice(0, 40);
+  }
+  return Object.keys(out).length ? out : null;
 }
 
 function newerIso(a, b) {
@@ -37,7 +79,8 @@ export function automationStatusPayload(business, businessId) {
   const at = heartbeat?.at || null;
   const age = at ? Date.now() - Date.parse(at) : Number.POSITIVE_INFINITY;
   const alive = Boolean(at) && Number.isFinite(age) && age >= 0 && age <= SILENT_AFTER_MS;
-  const bounds = sendWindowBounds(business);
+  const settings = sendWindowSettings(business);
+  const commandForTest = business?.automationCommand;
   return {
     ok: true,
     businessId,
@@ -45,8 +88,11 @@ export function automationStatusPayload(business, businessId) {
     dayKey: todayKey(business),
     sentToday: getSentTodayLocal(business),
     dailySmsLimit: Number(business?.dailySmsLimit || 25),
-    sendWindowStart: bounds.start,
-    sendWindowEnd: bounds.end,
+    sendWindowStart: settings.weekdayStart,
+    sendWindowStartWeekend: settings.weekendStart,
+    sendWindowEnd: settings.end,
+    effectiveSendWindowStart: settings.start,
+    weekend: settings.weekend,
     minDelayMinutes: Number(business?.minDelayMinutes ?? 6),
     maxDelayMinutes: Number(business?.maxDelayMinutes ?? 15),
     running: Boolean(heartbeat?.running),
@@ -65,8 +111,11 @@ export function automationStatusPayload(business, businessId) {
           sentToday: Number(heartbeat.sentToday || 0),
           appVersion: heartbeat.appVersion || null,
           at,
+          permissions: heartbeat.permissions || null,
         }
       : null,
+    permissions: heartbeat?.permissions || null,
+    lastTest: lastTestPayload(business, commandForTest),
   };
 }
 
@@ -89,13 +138,15 @@ async function pushCommand(token, command) {
   }
 }
 
-export async function createAutomationCommand(db, { uid, businessId, action, commandId, requestedBy }) {
+export async function createAutomationCommand(db, { uid, businessId, action, commandId, requestedBy, to, text, business }) {
   const normalized = String(action || '').trim().toLowerCase();
   if (!ACTIONS.has(normalized)) {
-    const err = new Error('action must be start, restart, or stop');
+    const err = new Error('action must be start, restart, stop, or test');
     err.status = 400;
     throw err;
   }
+  const testPayload =
+    normalized === 'test' ? resolveTestSend(businessId, business || { id: businessId }, { to, body: text }) : null;
   const ref = businessRef(db, uid, businessId);
   const snap = await ref.get();
   const existing = snap.exists ? snap.data()?.automationCommand : null;
@@ -123,6 +174,10 @@ export async function createAutomationCommand(db, { uid, businessId, action, com
     requestedAt,
     requestedBy: String(requestedBy || uid || '').slice(0, 200),
   };
+  if (testPayload) {
+    command.testTo = testPayload.to;
+    command.testBody = testPayload.body;
+  }
   if (existing?.id && existing.status === 'pending' && existing.id !== id) {
     await ref.collection('automation_commands').doc(existing.id).set(
       { status: 'superseded', supersededBy: id, supersededAt: requestedAt },
@@ -133,14 +188,13 @@ export async function createAutomationCommand(db, { uid, businessId, action, com
     ...command,
     requestedAtServer: FieldValue.serverTimestamp(),
   });
-  await ref.set(
-    {
-      automationCommand: command,
-      automationEnabled: normalized !== 'stop',
-      updatedAt: FieldValue.serverTimestamp(),
-    },
-    { merge: true },
-  );
+  const commandPatch = {
+    automationCommand: command,
+    updatedAt: FieldValue.serverTimestamp(),
+  };
+  if (normalized === 'stop') commandPatch.automationEnabled = false;
+  if (normalized === 'start' || normalized === 'restart') commandPatch.automationEnabled = true;
+  await ref.set(commandPatch, { merge: true });
   const token = snap.exists ? snap.data()?.automationFcmToken : '';
   const push = await pushCommand(token, command);
   return { command: publicCommand(command), idempotent: false, push };
@@ -158,6 +212,7 @@ export async function recordAutomationHeartbeat(db, { uid, businessId, body = {}
     sentToday: Number.isFinite(Number(body.sentToday)) ? Number(body.sentToday) : 0,
     appVersion: String(body.appVersion || '').slice(0, 40) || null,
     at: nowIso,
+    permissions: sanitizePermissionReport(body.permissions),
   };
   const patch = {
     automationHeartbeat: heartbeat,
@@ -166,10 +221,17 @@ export async function recordAutomationHeartbeat(db, { uid, businessId, body = {}
   const fcmToken = String(body.fcmToken || '').trim();
   if (fcmToken) patch.automationFcmToken = fcmToken.slice(0, 4096);
 
+  const windowBase = { ...(business || {}), id: businessId };
+  const windowSettings = sendWindowSettings(windowBase);
+  if (stored.sendWindowStart == null) patch.sendWindowStart = windowSettings.weekdayStart;
+  if (stored.sendWindowStartWeekend == null) patch.sendWindowStartWeekend = windowSettings.weekendStart;
+  if (stored.sendWindowEnd == null) patch.sendWindowEnd = windowSettings.end;
+  if (!stored.sendTimezone && !stored.sendWindowTimezone) patch.sendWindowTimezone = 'America/Los_Angeles';
+
   let command = stored.automationCommand || null;
   const commandId = String(body.commandId || '').trim();
   if (commandId && command?.id === commandId && command.status === 'pending') {
-    const result = String(body.commandResult || 'acked').slice(0, 40);
+    const result = String(body.commandResult || 'acked').slice(0, 64);
     command = {
       ...command,
       status: result === 'failed' ? 'failed' : 'acked',
@@ -178,6 +240,17 @@ export async function recordAutomationHeartbeat(db, { uid, businessId, body = {}
       ackDetail: String(body.commandError || '').slice(0, 300) || null,
     };
     patch.automationCommand = command;
+    if (command.action === 'test') {
+      patch.automationLastTest = {
+        id: command.id,
+        status: command.status,
+        result: command.ackResult,
+        error: command.ackDetail,
+        at: nowIso,
+        to: command.testTo || null,
+        body: command.testBody || null,
+      };
+    }
     await ref.collection('automation_commands').doc(commandId).set(
       {
         status: command.status,
@@ -200,7 +273,10 @@ export async function recordAutomationHeartbeat(db, { uid, businessId, body = {}
     sentToday: status.sentToday,
     dailySmsLimit: status.dailySmsLimit,
     sendWindowStart: status.sendWindowStart,
+    sendWindowStartWeekend: status.sendWindowStartWeekend,
     sendWindowEnd: status.sendWindowEnd,
+    effectiveSendWindowStart: status.effectiveSendWindowStart,
+    weekend: status.weekend,
     minDelayMinutes: status.minDelayMinutes,
     maxDelayMinutes: status.maxDelayMinutes,
     pendingCommand: status.pendingCommand,

@@ -36,7 +36,7 @@
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
     "test:homework-ocr": "node scripts/test-homework-ocr-upload.mjs",
-    "test:lead-agent": "node --test server/leadAgent/automation.test.js",
+    "test:lead-agent": "node --experimental-strip-types --test server/leadAgent/automation.test.js mobile/lead-agent/lib/onboardingMachine.test.ts",
     "anticheat:lab": "tsx anticheat-lab/ts/run-lab.ts",
     "anticheat:lab:json": "tsx anticheat-lab/ts/run-lab.ts --json",
     "anticheat:lab:video": "python3 anticheat-lab/python/generate_synthetic_video.py",

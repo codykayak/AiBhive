@@ -41,15 +41,44 @@ export function todayKey(businessOrTz, now = new Date()) {
 
 /**
  * Send window in local hours [start, end).
- * TCPA bars telemarketing texts before 8 AM local. MacroREI unattended outreach stops by 8 PM.
- * Missing values default to 9:00–20:00.
+ * TCPA bars telemarketing texts before 8 AM local. MacroREI unattended outreach
+ * starts at 9:00 on weekdays and 11:00 on Saturday and Sunday, and stops by 8 PM.
+ * Missing weekday values default to 9:00–20:00. MacroREI weekend start defaults to 11:00.
  */
-export function sendWindowBounds(business = {}) {
-  const startRaw = Number(business?.sendWindowStart ?? 9);
+function clampStartHour(raw, fallback) {
+  const n = Number(raw);
+  const value = Number.isFinite(n) ? n : fallback;
+  return Math.min(19, Math.max(8, value));
+}
+
+export function isWeekend(now = new Date(), timeZone = DEFAULT_TIMEZONE) {
+  const tz = typeof timeZone === 'string' && timeZone ? timeZone : DEFAULT_TIMEZONE;
+  const instant = now instanceof Date ? now : new Date(now);
+  try {
+    const weekday = new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'short' }).format(instant);
+    return weekday === 'Sat' || weekday === 'Sun';
+  } catch {
+    const day = instant.getDay();
+    return day === 0 || day === 6;
+  }
+}
+
+export function sendWindowSettings(business = {}, now = new Date()) {
+  const weekdayStart = clampStartHour(business?.sendWindowStart ?? 9, 9);
+  const weekendFallback = business?.id === 'macrorei' ? 11 : weekdayStart;
+  const weekendMissing = business?.sendWindowStartWeekend == null || business?.sendWindowStartWeekend === '';
+  const weekendStart = clampStartHour(weekendMissing ? weekendFallback : business.sendWindowStartWeekend, weekendFallback);
   const endRaw = Number(business?.sendWindowEnd ?? 20);
-  const start = Math.min(19, Math.max(8, Number.isFinite(startRaw) ? startRaw : 9));
   let end = Math.min(20, Number.isFinite(endRaw) ? endRaw : 20);
+  const tz = businessTimezone(business);
+  const weekend = isWeekend(now, tz);
+  const start = weekend ? weekendStart : weekdayStart;
   if (end <= start) end = Math.min(20, start + 1);
+  return { start, end, weekdayStart, weekendStart, weekend, timezone: tz };
+}
+
+export function sendWindowBounds(business = {}, now = new Date()) {
+  const { start, end } = sendWindowSettings(business, now);
   return { start, end };
 }
 
@@ -64,8 +93,54 @@ export function isWithinSendWindow(business, now = new Date()) {
   } catch {
     hour = now.getHours();
   }
-  const { start, end } = sendWindowBounds(business);
+  const { start, end } = sendWindowBounds(business, now);
   return hour >= start && hour < end;
+}
+
+function normalizeE164(phone) {
+  const digits = String(phone || '').replace(/\D/g, '');
+  if (digits.length === 10) return `+1${digits}`;
+  if (digits.length === 11 && digits.startsWith('1')) return `+${digits}`;
+  if (digits) return `+${digits}`;
+  return '';
+}
+
+export const DEFAULT_TEST_SMS =
+  'Test from Lead Agent Ops: pipeline armed. Weekday first text 9 AM Pacific, weekends 11 AM.';
+
+export const MACROREI_OWNER_PHONE = '+15413212630';
+
+/** Owner/marketing number allowed to receive a remote test SMS. */
+export function ownerTestNumber(businessId, business = {}) {
+  const fromBusiness = normalizeE164(business?.phoneE164);
+  if (fromBusiness) return fromBusiness;
+  if (businessId === 'macrorei' || business?.id === 'macrorei') return MACROREI_OWNER_PHONE;
+  return '';
+}
+
+/**
+ * A test text may only go to the business owner number.
+ * Omitted `to` uses that number. Any other destination is rejected.
+ */
+export function resolveTestSend(businessId, business = {}, { to, body } = {}) {
+  const allowed = ownerTestNumber(businessId, business);
+  const requested = to == null || String(to).trim() === '' ? allowed : normalizeE164(to);
+  if (!allowed || !requested || requested !== allowed) {
+    const err = new Error(
+      allowed
+        ? `Test texts can only be sent to the business owner number (${allowed})`
+        : 'This business has no owner number for test texts',
+    );
+    err.status = 400;
+    throw err;
+  }
+  const text = String(body ?? '').trim() || DEFAULT_TEST_SMS;
+  if (text.length > 480) {
+    const err = new Error('Test body is too long');
+    err.status = 400;
+    throw err;
+  }
+  return { to: allowed, body: text };
 }
 
 export function randomDelayMs(business) {

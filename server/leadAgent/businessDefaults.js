@@ -16,6 +16,7 @@ export const DEFAULT_BUSINESSES = [
     minDelayMinutes: 6,
     maxDelayMinutes: 15,
     sendWindowStart: 9,
+    sendWindowStartWeekend: 11,
     sendWindowEnd: 20,
     sendTimezone: 'America/Los_Angeles',
     sendWindowTimezone: 'America/Los_Angeles',

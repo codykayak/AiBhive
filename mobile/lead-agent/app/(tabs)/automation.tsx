@@ -16,6 +16,23 @@ import { automationLeadPool, businessZone, personalizeOutbound, pickNextLead } f
 import { formatLeadDisplayName } from '../../lib/nameFormatting';
 import { ensureSmsPermissions } from '../../lib/permissions';
 
+function heartbeatLabel(status: {
+  lastHeartbeatOk?: boolean;
+  lastHeartbeatHttp?: number;
+  lastHeartbeatError?: string;
+  lastHeartbeatAt?: number;
+}) {
+  if (status.lastHeartbeatOk) {
+    const http = status.lastHeartbeatHttp ? ` HTTP ${status.lastHeartbeatHttp}` : '';
+    return `Last heartbeat: ok${http}`;
+  }
+  if (status.lastHeartbeatAt || status.lastHeartbeatError) {
+    const http = status.lastHeartbeatHttp ? ` HTTP ${status.lastHeartbeatHttp}` : '';
+    return `Last heartbeat: failed${http}${status.lastHeartbeatError ? ` — ${status.lastHeartbeatError}` : ''}`;
+  }
+  return 'No server heartbeat yet';
+}
+
 function formatAddressForDisplay(addr?: string): string {
   const raw = addr?.trim();
   if (!raw) return '';
@@ -33,6 +50,8 @@ export default function AutomationScreen() {
   const { active, businesses, setActive, leads, upsertLead, updateBusiness, reloadLeads } = useApp();
   const [on, setOn] = useState(false);
   const [sentToday, setSentToday] = useState(0);
+  const [heartbeatLine, setHeartbeatLine] = useState('No server heartbeat yet');
+  const [nativeLog, setNativeLog] = useState('');
   const [log, setLog] = useState<string[]>([]);
   const handlersRef = useRef({
     onLog: (line: string) => setLog((prev) => [`${new Date().toLocaleTimeString()} ${line}`, ...prev].slice(0, 40)),
@@ -63,6 +82,8 @@ export default function AutomationScreen() {
         if (status) {
           setSentToday(status.sentToday);
           setOn(status.enabled);
+          setNativeLog(status.log || '');
+          setHeartbeatLine(heartbeatLabel(status));
           return;
         }
       }
@@ -78,6 +99,8 @@ export default function AutomationScreen() {
         if (status) {
           setSentToday(status.sentToday);
           setOn(status.enabled);
+          setNativeLog(status.log || '');
+          setHeartbeatLine(heartbeatLabel(status));
           return;
         }
       }
@@ -145,7 +168,8 @@ export default function AutomationScreen() {
         <Text style={styles.title}>Automation</Text>
         <Text style={styles.subhead}>
           Outreach runs by itself after the one-time permission grant. A notification stays up so Android does not stop
-          the queue. First text waits for the send window (default 9 AM Pacific) and stops by 8 PM.
+          the queue. The first text is 9:00 AM Pacific on weekdays and 11:00 AM on Saturday and Sunday, and sending
+          stops by 8:00 PM.
         </Text>
 
         <View style={styles.chipWrap}>
@@ -210,9 +234,12 @@ export default function AutomationScreen() {
               {active.dailySmsSuggested ?? 25})
             </Text>
             <Text style={styles.stat}>
-              Pace: {active.minDelayMinutes ?? 6}–{active.maxDelayMinutes ?? 15} min between texts · hours{' '}
-              {active.sendWindowStart ?? 9}–{active.sendWindowEnd ?? 18}
+              Pace: {active.minDelayMinutes ?? 6}–{active.maxDelayMinutes ?? 15} min between texts · weekdays{' '}
+              {active.sendWindowStart ?? 9}:00–{active.sendWindowEnd ?? 20}:00 · weekends{' '}
+              {active.sendWindowStartWeekend ?? (active.id === 'macrorei' ? 11 : active.sendWindowStart ?? 9)}:00
             </Text>
+            <Text style={styles.stat}>{heartbeatLine}</Text>
+            {nativeLog ? <Text style={styles.logLine}>{nativeLog.trim().split('\n').slice(-4).join('\n')}</Text> : null}
           </View>
 
           <View style={styles.limitRow}>

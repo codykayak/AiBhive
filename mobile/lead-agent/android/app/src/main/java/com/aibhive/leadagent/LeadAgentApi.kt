@@ -12,6 +12,7 @@ import java.net.URL
 object LeadAgentApi {
   data class Beat(
     val startHour: Int,
+    val startHourWeekend: Int,
     val endHour: Int,
     val minDelay: Int,
     val maxDelay: Int,
@@ -19,7 +20,15 @@ object LeadAgentApi {
     val serverSent: Int,
     val pendingAction: String?,
     val pendingId: String?,
+    val pendingTo: String?,
+    val pendingBody: String?,
   )
+
+  data class TestOutcome(val result: String, val error: String)
+
+  const val DEFAULT_TEST_BODY =
+    "Test from Lead Agent Ops: pipeline armed. Weekday first text 9 AM Pacific, weekends 11 AM."
+  const val MACROREI_OWNER_PHONE = "+15413212630"
 
   private fun connection(context: Context, path: String, method: String): HttpURLConnection {
     val url = URL(LeadAgentStore.apiBase(context) + path)
@@ -104,7 +113,12 @@ object LeadAgentApi {
     }
   }
 
-  fun heartbeat(context: Context, commandId: String? = null, commandResult: String? = null): Beat {
+  fun heartbeat(
+    context: Context,
+    commandId: String? = null,
+    commandResult: String? = null,
+    commandError: String? = null,
+  ): Beat {
     val id = LeadAgentStore.businessId(context)
     val body = JSONObject()
       .put("running", LeadAgentStore.isEnabled(context))
@@ -116,18 +130,40 @@ object LeadAgentApi {
     if (!commandId.isNullOrBlank()) {
       body.put("commandId", commandId)
       body.put("commandResult", commandResult ?: "acked")
+      if (!commandError.isNullOrBlank()) body.put("commandError", commandError.take(300))
+    }
+    val report = LeadAgentStore.permissionReport(context)
+    if (report.startsWith("{")) {
+      try {
+        body.put("permissions", JSONObject(report))
+      } catch (_: Exception) {
+        body.put("permissions", JSONObject().put("SEND_SMS", if (hasSmsPermission(context)) "granted" else "denied"))
+      }
+    } else {
+      body.put("permissions", JSONObject().put("SEND_SMS", if (hasSmsPermission(context)) "granted" else "denied"))
     }
     val cached = cachedBeat(context)
     val res = try {
       post(context, "/api/lead-agent/businesses/$id/automation/heartbeat", body)
     } catch (e: Exception) {
-      LeadAgentStore.log(context, "heartbeat failed")
+      val msg = (e.message ?: e.javaClass.simpleName).take(180)
+      LeadAgentStore.noteHeartbeat(context, false, 0, msg)
+      LeadAgentStore.log(context, "heartbeat failed: $msg")
       return cached
     }
-    if (res.optInt("_http") !in 200..299) return cached
+    val code = res.optInt("_http")
+    if (code !in 200..299) {
+      val err = res.optString("error").ifBlank { "HTTP $code" }.take(180)
+      LeadAgentStore.noteHeartbeat(context, false, code, err)
+      LeadAgentStore.log(context, "heartbeat HTTP $code $err")
+      return cached
+    }
+    LeadAgentStore.noteHeartbeat(context, true, code, "")
+    LeadAgentStore.log(context, "heartbeat ok HTTP $code")
     val pending = res.optJSONObject("pendingCommand")
     return Beat(
       startHour = res.optInt("sendWindowStart", cached.startHour),
+      startHourWeekend = res.optInt("sendWindowStartWeekend", cached.startHourWeekend),
       endHour = res.optInt("sendWindowEnd", cached.endHour),
       minDelay = res.optInt("minDelayMinutes", cached.minDelay),
       maxDelay = res.optInt("maxDelayMinutes", cached.maxDelay),
@@ -135,16 +171,49 @@ object LeadAgentApi {
       serverSent = res.optInt("sentToday", cached.serverSent),
       pendingAction = pending?.optString("action")?.ifBlank { null },
       pendingId = pending?.optString("id")?.ifBlank { null },
+      pendingTo = pending?.optString("to")?.ifBlank { null },
+      pendingBody = pending?.optString("body")?.ifBlank { null },
     )
   }
 
   fun applyCommand(context: Context, beat: Beat): String? {
     val action = beat.pendingAction ?: return null
     val id = beat.pendingId ?: return null
-    if (id == LeadAgentStore.lastAckedCommand(context)) return null
+    if (id == LeadAgentStore.lastAckedCommand(context)) {
+      if (action == "test" && LeadAgentStore.lastTestResult(context).isNotBlank()) {
+        try {
+          heartbeat(context, id, LeadAgentStore.lastTestResult(context), prefsTestError(context))
+        } catch (_: Exception) {
+          /* still pending on the server; the next heartbeat reports the same result */
+        }
+      }
+      return null
+    }
+    if (action == "test") {
+      val outcome = sendOwnerTest(context, beat.pendingTo, beat.pendingBody)
+      LeadAgentStore.noteTest(context, outcome.result, outcome.error)
+      LeadAgentStore.setAckedCommand(context, id)
+      LeadAgentStore.log(context, "test ${outcome.result}${if (outcome.error.isBlank()) "" else " ${outcome.error}"}")
+      try {
+        heartbeat(context, id, outcome.result, outcome.error)
+      } catch (_: Exception) {
+        /* acked locally so the same command cannot send a second text */
+      }
+      return "test"
+    }
     when (action) {
       "stop" -> LeadAgentStore.setEnabled(context, false)
       "start", "restart" -> LeadAgentStore.setEnabled(context, true)
+      else -> {
+        LeadAgentStore.setAckedCommand(context, id)
+        LeadAgentStore.log(context, "unknown command $action")
+        try {
+          heartbeat(context, id, "failed", "unknown action")
+        } catch (_: Exception) {
+          /* leave it pending on the server if the report did not land */
+        }
+        return action
+      }
     }
     LeadAgentStore.setAckedCommand(context, id)
     LeadAgentStore.log(context, "command $action")
@@ -154,6 +223,51 @@ object LeadAgentApi {
       /* next loop retries via pending still set if ack failed; ackedCommand prevents double apply */
     }
     return action
+  }
+
+  /** One SMS through the same SmsManager path as outreach. Does not count toward the daily cap. */
+  fun sendOwnerTest(context: Context, to: String?, body: String?): TestOutcome {
+    val phone = to?.trim().orEmpty()
+    val text = body?.trim().orEmpty().ifBlank { DEFAULT_TEST_BODY }
+    if (!hasSmsPermission(context)) return TestOutcome("failed", "SEND_SMS not granted")
+    if (phone.isBlank()) return TestOutcome("failed", "missing destination")
+    val allowed = ownerTestNumber(context)
+    if (allowed.isBlank() || phoneDigits(phone) != phoneDigits(allowed)) {
+      return TestOutcome("failed", "destination not allowed")
+    }
+    return try {
+      sendSms(phone, text)
+      TestOutcome("sent", "")
+    } catch (e: Exception) {
+      TestOutcome("failed", (e.message ?: e.javaClass.simpleName).take(180))
+    }
+  }
+
+  private fun prefsTestError(context: Context): String {
+    return LeadAgentStore.prefs(context).getString("testError", "").orEmpty()
+  }
+
+  private fun ownerTestNumber(context: Context): String {
+    val cached = try {
+      val text = LeadAgentStore.businessFile(context).takeIf { it.exists() }?.readText().orEmpty()
+      if (text.startsWith("{")) JSONObject(text) else JSONObject()
+    } catch (_: Exception) {
+      JSONObject()
+    }
+    val fromBusiness = cached.optString("phoneE164")
+    if (fromBusiness.isNotBlank()) return fromBusiness
+    if (LeadAgentStore.businessId(context) == "macrorei" || cached.optString("id") == "macrorei") {
+      return MACROREI_OWNER_PHONE
+    }
+    return ""
+  }
+
+  private fun phoneDigits(phone: String): String {
+    val digits = phone.filter { it.isDigit() }
+    return when {
+      digits.length == 10 -> "1$digits"
+      else -> digits
+    }
   }
 
   fun flushInbound(context: Context) {
@@ -257,8 +371,11 @@ object LeadAgentApi {
     } catch (_: Exception) {
       JSONObject()
     }
+    val weekday = obj.optInt("sendWindowStart", 9)
+    val weekendDefault = if (obj.optString("id") == "macrorei" || obj.optString("id").isBlank()) 11 else weekday
     return Beat(
-      startHour = obj.optInt("sendWindowStart", 9),
+      startHour = weekday,
+      startHourWeekend = obj.optInt("sendWindowStartWeekend", weekendDefault),
       endHour = obj.optInt("sendWindowEnd", 20),
       minDelay = obj.optInt("minDelayMinutes", 6),
       maxDelay = obj.optInt("maxDelayMinutes", 15),
@@ -266,6 +383,8 @@ object LeadAgentApi {
       serverSent = 0,
       pendingAction = null,
       pendingId = null,
+      pendingTo = null,
+      pendingBody = null,
     )
   }
 }

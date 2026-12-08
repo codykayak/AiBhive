@@ -27,28 +27,42 @@ class AutomationKeepAliveService : Service() {
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     if (!LeadAgentApi.hasSmsPermission(this)) {
       allowRestart = false
+      running = false
       stopSelf()
       return START_NOT_STICKY
     }
+    var foregroundError = ""
     val foregroundOk = try {
       ensureChannel()
       startInForeground(statusLine())
       true
-    } catch (_: Exception) {
+    } catch (e: Exception) {
+      foregroundError = "${e.javaClass.simpleName}: ${e.message}"
+      LeadAgentStore.log(this, "foreground failed: $foregroundError")
       false
     }
     if (!foregroundOk) {
-      allowRestart = false
-      AutomationAlarms.scheduleSoon(this, 15 * 60 * 1000)
-      stopSelf()
+      allowRestart = true
+      running = false
+      Thread {
+        try {
+          LeadAgentApi.heartbeat(this)
+        } catch (e: Exception) {
+          LeadAgentStore.log(this, "heartbeat after foreground failure: ${e.message}")
+        }
+        AutomationAlarms.scheduleSoon(this, 60_000)
+        stopSelf()
+      }.start()
       return START_NOT_STICKY
     }
     allowRestart = true
+    running = true
     AutomationAlarms.scheduleAll(this)
     wake = true
     synchronized(this) {
       if (worker?.isAlive != true) {
         stopLoop = false
+        LeadAgentStore.clearHeartbeat(this)
         worker = Thread({ loop() }, "lead-agent-queue").also { it.start() }
       } else {
         worker?.interrupt()
@@ -63,6 +77,7 @@ class AutomationKeepAliveService : Service() {
   }
 
   override fun onDestroy() {
+    running = false
     stopLoop = true
     worker?.interrupt()
     if (allowRestart && LeadAgentApi.hasSmsPermission(this)) {
@@ -75,13 +90,18 @@ class AutomationKeepAliveService : Service() {
     var lastSync = 0L
     while (!stopLoop) {
       try {
+        val beat = LeadAgentApi.heartbeat(this)
+        val action = LeadAgentApi.applyCommand(this, beat)
+        if (action == "test") {
+          val result = LeadAgentStore.lastTestResult(this)
+          show(if (result == "sent") "Test text sent" else "Test text failed")
+          continue
+        }
         if (System.currentTimeMillis() - lastSync > 15 * 60 * 1000) {
           LeadAgentApi.refreshCache(this)
           LeadAgentApi.flushInbound(this)
           lastSync = System.currentTimeMillis()
         }
-        val beat = LeadAgentApi.heartbeat(this)
-        val action = LeadAgentApi.applyCommand(this, beat)
         if (!LeadAgentStore.isEnabled(this)) {
           show("Paused by operator")
           park(60_000)
@@ -103,6 +123,7 @@ class AutomationKeepAliveService : Service() {
           minDelayMin = beat.minDelay,
           maxDelayMin = beat.maxDelay,
           nextEligibleAt = LeadAgentStore.nextEligibleAt(this),
+          startHourWeekend = beat.startHourWeekend,
         )
         if (!decision.send) {
           show("${decision.reason} · $sent/$target today")
@@ -125,7 +146,8 @@ class AutomationKeepAliveService : Service() {
       } catch (_: InterruptedException) {
         // alarm or remote restart
       } catch (e: Exception) {
-        LeadAgentStore.log(this, "loop error")
+        if (e is java.io.InterruptedIOException) continue
+        LeadAgentStore.log(this, "loop error: ${e.javaClass.simpleName}: ${e.message}")
         park(60_000)
       }
     }
@@ -148,7 +170,7 @@ class AutomationKeepAliveService : Service() {
       try {
         val beat = LeadAgentApi.heartbeat(this)
         val action = LeadAgentApi.applyCommand(this, beat)
-        if (action == "restart" || action == "start" || action == "stop") return
+        if (action == "restart" || action == "start" || action == "stop" || action == "test") return
       } catch (_: Exception) {
         /* keep waiting */
       }
@@ -209,9 +231,15 @@ class AutomationKeepAliveService : Service() {
     private const val NOTIF_ID = 41041
     private const val CHANNEL_ID = "lead_agent_outreach"
 
+    @Volatile
+    private var running = false
+
+    fun isRunning(): Boolean = running
+
     fun start(context: Context) {
       val app = context.applicationContext
       if (!LeadAgentApi.hasSmsPermission(app)) return
+      if (running) return
       try {
         val intent = Intent(app, AutomationKeepAliveService::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -219,7 +247,8 @@ class AutomationKeepAliveService : Service() {
         } else {
           app.startService(intent)
         }
-      } catch (_: Exception) {
+      } catch (e: Exception) {
+        LeadAgentStore.log(app, "service start failed: ${e.javaClass.simpleName}: ${e.message}")
         AutomationAlarms.scheduleSoon(app, 60_000)
       }
     }

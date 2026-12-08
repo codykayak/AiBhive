@@ -19,6 +19,18 @@ class MainActivity : ReactActivity() {
     super.onCreate(null)
   }
 
+  override fun onResume() {
+    super.onResume()
+    // Permission dialogs can swallow the JS promise. Once SEND_SMS is granted,
+    // start outreach from the activity lifecycle so a hung Allow button still checks in.
+    if (AutomationKeepAliveService.isRunning()) return
+    try {
+      AutomationKeepAliveService.start(this)
+    } catch (e: Exception) {
+      LeadAgentStore.log(this, "resume start failed: ${e.javaClass.simpleName}: ${e.message}")
+    }
+  }
+
   /**
    * Returns the name of the main component registered from JavaScript. This is used to schedule
    * rendering of the component.
