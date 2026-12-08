@@ -136,10 +136,14 @@ export function httpErrorMiddleware(err, req, res, next) {
   res.status(status).json({ error: err?.message || 'request failed' });
 }
 
+export const SERVER_RELEASE = 'firestore-quota-2';
+
 /** Liveness body. Must stay synchronous and must not touch Firestore. */
 export function livenessPayload(env = process.env) {
   return {
     ok: true,
+    release: SERVER_RELEASE,
+    build: env.K_REVISION || env.GIT_COMMIT || SERVER_RELEASE,
     uptimeSec: Math.round(process.uptime()),
     port: Number(env.PORT) || 8080,
     firestore: { ok: null, checked: false, error: null },

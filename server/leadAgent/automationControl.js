@@ -8,6 +8,7 @@ import {
   sendWindowSettings,
   todayKey,
 } from './automation.js';
+import { heartbeatWriteNeeded, invalidateBusiness, loadCachedBusiness, rememberBusiness } from './readCache.js';
 
 const COL = 'lead_agent_workspaces';
 const SILENT_AFTER_MS = 3 * 60 * 1000;
@@ -197,13 +198,13 @@ export async function createAutomationCommand(db, { uid, businessId, action, com
   await ref.set(commandPatch, { merge: true });
   const token = snap.exists ? snap.data()?.automationFcmToken : '';
   const push = await pushCommand(token, command);
+  invalidateBusiness(uid, businessId);
   return { command: publicCommand(command), idempotent: false, push };
 }
 
 export async function recordAutomationHeartbeat(db, { uid, businessId, body = {}, business }) {
   const ref = businessRef(db, uid, businessId);
-  const snap = await ref.get();
-  const stored = snap.exists ? snap.data() || {} : {};
+  const stored = business?.id ? business : await loadCachedBusiness(db, uid, businessId);
   const nowIso = new Date().toISOString();
   const heartbeat = {
     running: Boolean(body.running),
@@ -214,11 +215,11 @@ export async function recordAutomationHeartbeat(db, { uid, businessId, body = {}
     at: nowIso,
     permissions: sanitizePermissionReport(body.permissions),
   };
+  const fcmToken = String(body.fcmToken || '').trim();
   const patch = {
     automationHeartbeat: heartbeat,
     updatedAt: FieldValue.serverTimestamp(),
   };
-  const fcmToken = String(body.fcmToken || '').trim();
   if (fcmToken) patch.automationFcmToken = fcmToken.slice(0, 4096);
 
   const windowBase = { ...(business || {}), id: businessId };
@@ -230,7 +231,30 @@ export async function recordAutomationHeartbeat(db, { uid, businessId, body = {}
 
   let command = stored.automationCommand || null;
   const commandId = String(body.commandId || '').trim();
-  if (commandId && command?.id === commandId && command.status === 'pending') {
+  const commandAck = Boolean(commandId && command?.id === commandId && command.status === 'pending');
+  const fcmChanged = Boolean(fcmToken) && fcmToken !== String(stored.automationFcmToken || '');
+  if (!heartbeatWriteNeeded(stored, heartbeat, { commandAck, fcmChanged })) {
+    const status = automationStatusPayload({ ...(business || {}), ...stored, id: businessId }, businessId);
+    return {
+      ok: true,
+      skippedWrite: true,
+      serverTime: nowIso,
+      dayKey: status.dayKey,
+      timezone: status.timezone,
+      sentToday: status.sentToday,
+      dailySmsLimit: status.dailySmsLimit,
+      sendWindowStart: status.sendWindowStart,
+      sendWindowStartWeekend: status.sendWindowStartWeekend,
+      sendWindowEnd: status.sendWindowEnd,
+      effectiveSendWindowStart: status.effectiveSendWindowStart,
+      weekend: status.weekend,
+      minDelayMinutes: status.minDelayMinutes,
+      maxDelayMinutes: status.maxDelayMinutes,
+      pendingCommand: status.pendingCommand,
+      ack: null,
+    };
+  }
+  if (commandAck) {
     const result = String(body.commandResult || 'acked').slice(0, 64);
     command = {
       ...command,
@@ -262,8 +286,16 @@ export async function recordAutomationHeartbeat(db, { uid, businessId, body = {}
     );
   }
   await ref.set(patch, { merge: true });
+  invalidateBusiness(uid, businessId);
 
-  const merged = { ...(business || {}), ...stored, ...patch, automationCommand: command || stored.automationCommand };
+  const merged = {
+    ...(business || {}),
+    ...stored,
+    ...patch,
+    updatedAt: nowIso,
+    automationCommand: command || stored.automationCommand,
+  };
+  rememberBusiness(uid, businessId, merged);
   const status = automationStatusPayload(merged, businessId);
   return {
     ok: true,
@@ -285,7 +317,6 @@ export async function recordAutomationHeartbeat(db, { uid, businessId, body = {}
 }
 
 export async function readAutomationStatus(db, { uid, businessId, business }) {
-  const snap = await businessRef(db, uid, businessId).get();
-  const stored = snap.exists ? snap.data() || {} : {};
-  return automationStatusPayload({ ...(business || {}), ...stored, id: businessId }, businessId);
+  const stored = business?.id ? business : await loadCachedBusiness(db, uid, businessId);
+  return automationStatusPayload({ ...stored, id: businessId }, businessId);
 }

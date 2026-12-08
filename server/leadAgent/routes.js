@@ -29,6 +29,16 @@ import {
   readAutomationStatus,
   recordAutomationHeartbeat,
 } from './automationControl.js';
+import {
+  cacheGet,
+  cacheSet,
+  invalidateBusiness,
+  LEADS_TTL_MS,
+  leadListLimit,
+  leadListSince,
+  loadCachedBusiness,
+  shouldSkipPhoneOutreachTick,
+} from './readCache.js';
 import { processInboundSms, incrementDailySms as incrementDailySmsShared } from './inboundHandler.js';
 import { registerOwnerOutboundTouch, runOutreachTick } from './outreachSequence.js';
 import {
@@ -80,10 +90,7 @@ function mergeBusiness(defaults, stored) {
 }
 
 async function getBusinessDoc(db, uid, businessId) {
-  const snap = await businessRef(db, uid, businessId).get();
-  const defaults = getDefaultBusiness(businessId) || {};
-  if (!snap.exists) return mergeBusiness(defaults, { id: businessId, ...defaults });
-  return mergeBusiness(defaults, { id: businessId, ...snap.data() });
+  return loadCachedBusiness(db, uid, businessId);
 }
 
 async function incrementDailySms(db, uid, businessId) {
@@ -245,6 +252,7 @@ export function registerLeadAgentRoutes(app, db) {
     delete payload.twilioToken;
     if (body.twilioToken) payload.twilioTokenSet = true;
     await businessRef(db, wsUid(user), businessId).set(payload, { merge: true });
+    invalidateBusiness(wsUid(user), businessId);
     if (body.twilioToken) {
       await businessRef(db, wsUid(user), businessId).collection('secrets').doc('twilio').set(
         { token: body.twilioToken, updatedAt: FieldValue.serverTimestamp() },
@@ -255,12 +263,54 @@ export function registerLeadAgentRoutes(app, db) {
     return res.json({ business: { ...merged, twilioToken: undefined } });
   });
 
+  app.get('/api/lead-agent/businesses/:businessId/leads/summary', async (req, res) => {
+    const user = await auth(req, res);
+    if (!user) return;
+    const { businessId } = req.params;
+    const uid = wsUid(user);
+    const cacheKey = `summary:${uid}:${businessId}`;
+    const hit = cacheGet(cacheKey);
+    if (hit) return res.json(hit);
+    const business = await getBusinessDoc(db, uid, businessId);
+    const [textedSnap, repliedSnap] = await Promise.all([
+      leadsRef(db, uid, businessId).where('status', '==', 'texted').limit(15).get(),
+      leadsRef(db, uid, businessId).where('status', '==', 'replied').limit(15).get(),
+    ]);
+    const mapLead = (d) => ({ id: d.id, name: d.data().name || '', phone: d.data().phone || '', status: d.data().status || '' });
+    const body = {
+      ok: true,
+      businessId,
+      dayKey: todayKey(business),
+      sentToday: getSentTodayLocal(business),
+      dailySmsLimit: Number(business.dailySmsLimit || 25),
+      counts: { texted: textedSnap.size, replied: repliedSnap.size },
+      texted: textedSnap.docs.map(mapLead),
+      replied: repliedSnap.docs.map(mapLead),
+    };
+    cacheSet(cacheKey, body, LEADS_TTL_MS);
+    return res.json(body);
+  });
+
   app.get('/api/lead-agent/businesses/:businessId/leads', async (req, res) => {
     const user = await auth(req, res);
     if (!user) return;
     const { businessId } = req.params;
-    const snap = await leadsRef(db, wsUid(user), businessId).orderBy('updatedAt', 'desc').limit(500).get();
-    return res.json({ leads: snap.docs.map((d) => ({ id: d.id, ...d.data() })) });
+    const uid = wsUid(user);
+    const limit = leadListLimit(req.query.limit);
+    const since = leadListSince(req.query.since);
+    const cacheKey = `leads:${uid}:${businessId}:${limit}:${since ? since.toISOString() : ''}`;
+    const hit = cacheGet(cacheKey);
+    if (hit) return res.json(hit);
+    let query = leadsRef(db, uid, businessId);
+    if (since) query = query.where('updatedAt', '>', since);
+    const snap = await query.orderBy('updatedAt', 'desc').limit(limit).get();
+    const body = {
+      leads: snap.docs.map((d) => ({ id: d.id, ...d.data() })),
+      limit,
+      since: since ? since.toISOString() : null,
+    };
+    cacheSet(cacheKey, body, LEADS_TTL_MS);
+    return res.json(body);
   });
 
   app.put('/api/lead-agent/businesses/:businessId/leads/:leadId', async (req, res) => {
@@ -278,6 +328,7 @@ export function registerLeadAgentRoutes(app, db) {
       },
       { merge: true },
     );
+    invalidateBusiness(wsUid(user), businessId);
     const snap = await leadsRef(db, wsUid(user), businessId).doc(leadId).get();
     return res.json({ lead: { id: snap.id, ...snap.data() } });
   });
@@ -308,6 +359,7 @@ export function registerLeadAgentRoutes(app, db) {
       );
       imported++;
     }
+    invalidateBusiness(wsUid(user), businessId);
     return res.json({ imported, total: items.length });
   });
 
@@ -387,7 +439,7 @@ export function registerLeadAgentRoutes(app, db) {
     const localLeads = Array.isArray(req.body?.leads) ? req.body.leads : null;
     let lead = localLeads ? pickNextLead(notExcluded(localLeads), business) : null;
     if (!lead) {
-      const snap = await leadsRef(db, wsUid(user), businessId).where('status', '==', 'new').limit(50).get();
+      const snap = await leadsRef(db, wsUid(user), businessId).where('status', '==', 'new').limit(5).get();
       const fromDb = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
       lead = pickNextLead(notExcluded(fromDb), business);
     }
@@ -459,8 +511,7 @@ export function registerLeadAgentRoutes(app, db) {
     const user = await auth(req, res);
     if (!user) return;
     const { businessId } = req.params;
-    const business = await getBusinessDoc(db, wsUid(user), businessId);
-    const status = await readAutomationStatus(db, { uid: wsUid(user), businessId, business });
+    const status = await readAutomationStatus(db, { uid: wsUid(user), businessId });
     return res.json(status);
   });
 
@@ -475,6 +526,7 @@ export function registerLeadAgentRoutes(app, db) {
       { automationLastSendAt: new Date().toISOString(), updatedAt: FieldValue.serverTimestamp() },
       { merge: true },
     );
+    invalidateBusiness(wsUid(user), businessId);
     if (leadId) {
       await messagesRef(db, wsUid(user), businessId, leadId).add({
         direction: 'outbound',
@@ -575,6 +627,9 @@ export function registerLeadAgentRoutes(app, db) {
     const uid = defaultWorkspaceUid();
     try {
       const business = await getBusinessDoc(db, uid, businessId);
+      if (shouldSkipPhoneOutreachTick(business)) {
+        return res.json({ ok: true, skipped: true, reason: 'phone_sms_provider', businessId, uid });
+      }
       const result = await runOutreachTick(db, uid, businessId, business, {
         limit: Number(req.body?.limit || 8),
         reloadBusiness: async () => getBusinessDoc(db, uid, businessId),

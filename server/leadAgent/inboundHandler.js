@@ -1,4 +1,5 @@
 import { FieldValue } from 'firebase-admin/firestore';
+import { invalidateBusiness } from './readCache.js';
 import { generateSmsReply } from './grokAgent.js';
 import { sendLeadSms, normalizePhone } from './smsProvider.js';
 import { canSendReplySms, getSentTodayLocal, todayKey } from './automation.js';
@@ -139,6 +140,7 @@ export async function incrementDailySms(db, uid, businessId, business) {
     .collection('businesses')
     .doc(businessId)
     .set({ [key]: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+  invalidateBusiness(uid, businessId);
 }
 
 export { canSendReplySms, canSendOutbound, getSentTodayLocal, todayKey } from './automation.js';

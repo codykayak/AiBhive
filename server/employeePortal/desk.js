@@ -16,6 +16,7 @@ import {
 import { calendarPublicStatus } from './googleCalendar.js';
 import { outlookPublicStatus, sendOutlookMail } from './outlookMail.js';
 import { clearRagCache } from '../leadAgent/ragKnowledge.js';
+import { cacheGet, cacheSet, DESK_LEAD_LIMIT, DESK_TTL_MS, loadCachedBusiness } from '../leadAgent/readCache.js';
 import { leadAgentVoiceWebhookPath } from '../leadAgent/inboundVoice.js';
 import { resolveMacroreiGrokVoicePhone } from '../macroreiVoiceInstructions.js';
 import { twilioApiKeySid, twilioApiSecret } from '../twilioEnv.js';
@@ -35,15 +36,8 @@ function leadsRef(db, businessId) {
   return businessRef(db, businessId).collection('leads');
 }
 
-function mergeBusiness(businessId) {
-  const defaults = getDefaultBusiness(businessId) || DEFAULT_BUSINESSES[0];
-  return defaults;
-}
-
 async function loadBusiness(db, businessId) {
-  const defaults = mergeBusiness(businessId);
-  const snap = await businessRef(db, businessId).get();
-  return { ...defaults, ...(snap.exists ? snap.data() : {}), id: businessId };
+  return loadCachedBusiness(db, defaultWorkspaceUid(), businessId);
 }
 
 function normalizePropertyAddressKey(address) {
@@ -207,17 +201,21 @@ function serializeCallLog(id, data) {
   };
 }
 
-async function listDeskCallLogs(db, businessId, limit = 120) {
+async function listDeskCallLogs(db, businessId, limit = 30) {
+  const key = `desk-calls:${businessId}:${limit}`;
+  const hit = cacheGet(key);
+  if (hit) return hit;
   const ref = deskCallLogsRef(db, businessId);
   try {
     const snap = await ref.orderBy('at', 'desc').limit(limit).get();
-    return snap.docs.map((d) => serializeCallLog(d.id, d.data() || {}));
+    return cacheSet(key, snap.docs.map((d) => serializeCallLog(d.id, d.data() || {})), DESK_TTL_MS);
   } catch {
-    const snap = await ref.limit(Math.min(limit, 300)).get();
-    return snap.docs
+    const snap = await ref.limit(Math.min(limit, 40)).get();
+    const rows = snap.docs
       .map((d) => serializeCallLog(d.id, d.data() || {}))
       .sort((a, b) => String(b.at || '').localeCompare(String(a.at || '')))
       .slice(0, limit);
+    return cacheSet(key, rows, DESK_TTL_MS);
   }
 }
 
@@ -326,10 +324,12 @@ async function appendDeskCallLog(db, user, businessId, lead, payload) {
 }
 
 async function listLeads(db, businessId) {
-  const snap = await leadsRef(db, businessId).limit(800).get();
-  return snap.docs
-    .map((d) => serializeLead(d.id, d.data() || {}))
-    .sort(compareQueueLeads);
+  const key = `desk-leads:${businessId}`;
+  const hit = cacheGet(key);
+  if (hit) return hit;
+  const snap = await leadsRef(db, businessId).limit(DESK_LEAD_LIMIT).get();
+  const leads = snap.docs.map((d) => serializeLead(d.id, d.data() || {})).sort(compareQueueLeads);
+  return cacheSet(key, leads, DESK_TTL_MS);
 }
 
 function nextOpenLead(leads) {
@@ -505,11 +505,17 @@ export function registerEmployeeDeskRoutes(app, db, requireEmployee) {
     const business = await loadBusiness(db, businessId);
     const leads = await listLeads(db, businessId);
     const open = leads.filter(isOpenLeadRow);
-    const profileSnap = await db.collection(PROFILE_COL).doc(user.uid).get();
+    const profileKey = `desk-profile:${user.uid}`;
+    let profile = cacheGet(profileKey);
+    if (!profile) {
+      const profileSnap = await db.collection(PROFILE_COL).doc(user.uid).get();
+      profile = profileSnap.exists ? profileSnap.data() || {} : {};
+      cacheSet(profileKey, profile, DESK_TTL_MS);
+    }
     const quota = canSendOutbound(business);
     const line = voiceConfig();
     const analytics = computeDeskAnalytics(leads);
-    const callFeed = await listDeskCallLogs(db, businessId, 100);
+    const callFeed = await listDeskCallLogs(db, businessId, 30);
     const callTracking = computeCallTracking(callFeed, business.sendTimezone || 'America/Los_Angeles');
     const recentActivity = [...leads]
       .filter((l) => l.lastContactAt)
@@ -564,10 +570,10 @@ export function registerEmployeeDeskRoutes(app, db, requireEmployee) {
         limit: Number(quota.limit || business.dailySmsLimit || 40),
         suggested: Number(business.dailySmsSuggested || 25),
       },
-      today: dayStats(profileSnap.exists ? profileSnap.data() : {}),
+      today: dayStats(profile),
       line,
       grokSmsAgent: Boolean(process.env.XAI_API_KEY || process.env.GROK_API_KEY),
-      outlook: outlookPublicStatus(profileSnap.exists ? profileSnap.data() : {}),
+      outlook: outlookPublicStatus(profile),
     });
   });
 

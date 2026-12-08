@@ -58,8 +58,8 @@ async function tick() {
 
 /** In-process scheduler — runs when Cloud Run instance is alive at each company's schedule hour (PT). */
 export function startAutoposterScheduler() {
-  if (process.env.DISABLE_AUTOPOSTER_SCHEDULER === 'true') {
-    console.log('[autoposter-scheduler] Disabled via DISABLE_AUTOPOSTER_SCHEDULER');
+  if (process.env.ENABLE_AUTOPOSTER_SCHEDULER !== 'true' || process.env.DISABLE_AUTOPOSTER_SCHEDULER === 'true') {
+    console.log('[autoposter-scheduler] Off. Set ENABLE_AUTOPOSTER_SCHEDULER=true to poll Firestore.');
     return;
   }
   console.log('[autoposter-scheduler] Started (checks every 15 min, per-company schedule PT)');

@@ -1,5 +1,6 @@
 import { FieldValue } from 'firebase-admin/firestore';
 import { BUILTIN_OWNER_UID } from './builtinAccess.js';
+import { cacheGet, cacheSet, TEAM_TTL_MS } from './readCache.js';
 
 export const TEAM_COL = 'lead_agent_teams';
 
@@ -128,13 +129,27 @@ async function findTeamForUser(db, user) {
 
 export async function resolveWorkspaceContext(db, user) {
   if (!user) return null;
+  if (user.device) {
+    const workspaceUid = user.uid || defaultWorkspaceUid();
+    return {
+      workspaceUid,
+      role: 'owner',
+      isOwner: true,
+      email: normEmail(user.email) || undefined,
+    };
+  }
+  const cacheKey = `team:${user.uid}:${normEmail(user.email)}`;
+  const hit = cacheGet(cacheKey);
+  if (hit) return { ...hit, email: normEmail(user.email) || undefined };
   const found = await findTeamForUser(db, user);
-  return {
+  const ctx = {
     workspaceUid: found.workspaceUid,
     role: found.role,
     isOwner: found.role === 'owner',
     email: normEmail(user.email) || undefined,
   };
+  cacheSet(cacheKey, ctx, TEAM_TTL_MS);
+  return ctx;
 }
 
 export async function inviteTeamMember(db, workspaceUid, inviterRole, emailRaw, role = 'viewer') {
