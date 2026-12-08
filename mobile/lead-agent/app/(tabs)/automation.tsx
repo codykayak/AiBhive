@@ -11,7 +11,8 @@ import {
   startAutomation,
   stopAutomation,
 } from '../../lib/automationRunner';
-import { automationLeadPool, personalizeOutbound, pickNextLead } from '../../lib/localAutomation';
+import { KeepAlive } from '../../lib/keepAlive';
+import { automationLeadPool, businessZone, personalizeOutbound, pickNextLead } from '../../lib/localAutomation';
 import { formatLeadDisplayName } from '../../lib/nameFormatting';
 import { ensureSmsPermissions } from '../../lib/permissions';
 
@@ -57,14 +58,30 @@ export default function AutomationScreen() {
 
   useEffect(() => {
     void (async () => {
-      if (active) setSentToday(await getSentTodayForBusiness(active.id));
+      if (KeepAlive) {
+        const status = await KeepAlive.getStatus().catch(() => null);
+        if (status) {
+          setSentToday(status.sentToday);
+          setOn(status.enabled);
+          return;
+        }
+      }
+      if (active) setSentToday(await getSentTodayForBusiness(active.id, businessZone(active)));
       setOn(await isAutomationRunning());
     })();
   }, [active?.id]);
 
   useEffect(() => {
     const id = setInterval(async () => {
-      if (active) setSentToday(await getSentTodayForBusiness(active.id));
+      if (KeepAlive) {
+        const status = await KeepAlive.getStatus().catch(() => null);
+        if (status) {
+          setSentToday(status.sentToday);
+          setOn(status.enabled);
+          return;
+        }
+      }
+      if (active) setSentToday(await getSentTodayForBusiness(active.id, businessZone(active)));
       setOn(automationIsActive() || (await isAutomationRunning()));
     }, 5000);
     return () => clearInterval(id);
@@ -94,7 +111,7 @@ export default function AutomationScreen() {
   const sendOneNow = async () => {
     try {
       await sendNextLeadNow(handlersRef.current);
-      if (active) setSentToday(await getSentTodayForBusiness(active.id));
+      if (active) setSentToday(await getSentTodayForBusiness(active.id, businessZone(active)));
     } catch (e) {
       setLog((prev) => [`${new Date().toLocaleTimeString()} ${e}`, ...prev]);
     }
@@ -126,7 +143,10 @@ export default function AutomationScreen() {
         nestedScrollEnabled
       >
         <Text style={styles.title}>Automation</Text>
-        <Text style={styles.subhead}>Next outbound texts use your pacing and templates for {active.name}.</Text>
+        <Text style={styles.subhead}>
+          Outreach runs by itself after the one-time permission grant. A notification stays up so Android does not stop
+          the queue. First text waits for the send window (default 9 AM Pacific) and stops by 8 PM.
+        </Text>
 
         <View style={styles.chipWrap}>
           {businesses.map((b) => {
@@ -169,7 +189,7 @@ export default function AutomationScreen() {
         )}
 
         <Pressable
-          style={({ pressed }) => [styles.primaryBtn, { backgroundColor: brand }, pressed && styles.primaryBtnPressed]}
+          style={({ pressed }) => [styles.primaryBtn, pressed && styles.primaryBtnPressed]}
           onPress={() => void sendOneNow()}
         >
           <Text style={styles.primaryBtnText}>Send 1 test SMS now</Text>
@@ -179,7 +199,7 @@ export default function AutomationScreen() {
           <View style={styles.row}>
             <View style={styles.rowLabelWrap}>
               <Text style={styles.label}>Run automation</Text>
-              <Text style={styles.rowHint}>Texts only in your send window</Text>
+              <Text style={styles.rowHint}>On by default. Leave the phone alone after Allow and start.</Text>
             </View>
             <Switch value={on} onValueChange={toggle} trackColor={{ true: brand, false: '#cbd5e1' }} thumbColor="#fff" />
           </View>
@@ -207,8 +227,8 @@ export default function AutomationScreen() {
 
         <Text style={styles.platformNote}>
           {Platform.OS === 'ios'
-            ? 'On iPhone, SMS opens Messages — tap Send each time, or use Twilio in Settings. Paced all-day automation needs Android or Twilio.'
-            : 'Keep this screen open in the foreground while automation runs (Android).'}
+            ? 'On iPhone, SMS opens Messages — tap Send each time. Unattended pacing runs on the Android phone.'
+            : 'The foreground notification keeps the queue alive after you leave this screen. Do not force-stop the app.'}
         </Text>
 
         <Text style={styles.section}>Activity</Text>
@@ -274,6 +294,9 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     alignItems: 'center',
     marginBottom: 16,
+    backgroundColor: '#0a0a0a',
+    borderWidth: 1,
+    borderColor: '#F5A623',
     shadowColor: '#0f172a',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.12,
@@ -281,7 +304,7 @@ const styles = StyleSheet.create({
     elevation: 3,
   },
   primaryBtnPressed: { opacity: 0.92 },
-  primaryBtnText: { color: '#fff', fontWeight: '800', fontSize: 16 },
+  primaryBtnText: { color: '#F5A623', fontWeight: '800', fontSize: 16 },
   card: {
     backgroundColor: '#fff',
     borderRadius: 16,

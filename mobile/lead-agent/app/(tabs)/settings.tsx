@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { saveBusiness, checkLeadAgentHealth, refreshBusinessRag } from '../../lib/api';
 import { useApp } from '../../lib/context';
+import { syncNativeSnapshot } from '../../lib/keepAlive';
 import {
   getApiBase,
   getAuthToken,
@@ -81,6 +82,7 @@ export default function SettingsScreen() {
     await setAuthToken(token || null);
     await setDeviceSecret(deviceSecret || null);
     await setDeviceUid(deviceUid || null);
+    await syncNativeSnapshot(active, null);
     setServerStatus('Saved.');
   };
 

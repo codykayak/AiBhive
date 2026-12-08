@@ -148,3 +148,4 @@ jobs:
           # Squash merges via API sometimes skip push webhooks; dispatch deploy jobs explicitly.
           gh workflow run "Auto-deploy (web + server)" --ref main-fixed || true
           gh workflow run "Build Android APK" --ref main-fixed || true
+          gh workflow run "Build Lead Agent APK" --ref main-fixed || true

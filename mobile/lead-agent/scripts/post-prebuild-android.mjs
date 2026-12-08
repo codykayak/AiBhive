@@ -15,22 +15,59 @@ function copyNative() {
       fs.copyFileSync(path.join(nativeSrc, file), path.join(javaDest, file));
     }
   }
+  const drawableSrc = path.join(nativeSrc, 'res', 'drawable');
+  if (fs.existsSync(drawableSrc)) {
+    const drawableDest = path.join(root, 'android', 'app', 'src', 'main', 'res', 'drawable');
+    fs.mkdirSync(drawableDest, { recursive: true });
+    for (const file of fs.readdirSync(drawableSrc)) {
+      fs.copyFileSync(path.join(drawableSrc, file), path.join(drawableDest, file));
+    }
+  }
 }
 
 function patchManifest() {
   const manifestPath = path.join(root, 'android', 'app', 'src', 'main', 'AndroidManifest.xml');
   let xml = fs.readFileSync(manifestPath, 'utf8');
-  if (xml.includes('SmsReceiver')) {
-    console.log('Manifest already has SmsReceiver');
-    return;
+  const perms = [
+    'android.permission.RECEIVE_BOOT_COMPLETED',
+    'android.permission.FOREGROUND_SERVICE',
+    'android.permission.FOREGROUND_SERVICE_SPECIAL_USE',
+    'android.permission.POST_NOTIFICATIONS',
+    'android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS',
+    'android.permission.SCHEDULE_EXACT_ALARM',
+    'android.permission.USE_EXACT_ALARM',
+    'android.permission.WAKE_LOCK',
+  ];
+  for (const perm of perms) {
+    if (!xml.includes(perm)) {
+      xml = xml.replace('<manifest xmlns:android="http://schemas.android.com/apk/res/android">', `<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n  <uses-permission android:name="${perm}"/>`);
+    }
   }
-  const receiver = `
+  if (!xml.includes('SmsReceiver')) {
+    const receiver = `
     <receiver android:name=".SmsReceiver" android:exported="true" android:permission="android.permission.BROADCAST_SMS">
       <intent-filter>
         <action android:name="android.provider.Telephony.SMS_RECEIVED"/>
       </intent-filter>
     </receiver>`;
-  xml = xml.replace('</application>', `${receiver}\n  </application>`);
+    xml = xml.replace('</application>', `${receiver}\n  </application>`);
+  }
+  if (!xml.includes('AutomationKeepAliveService')) {
+    const service = `
+    <service android:name=".AutomationKeepAliveService" android:exported="false" android:directBootAware="true" android:stopWithTask="false" android:foregroundServiceType="specialUse">
+      <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Keeps the MacroREI SMS outreach queue running unattended through the daily send window, including after boot." />
+    </service>
+    <receiver android:name=".AutomationBootReceiver" android:exported="true" android:directBootAware="true">
+      <intent-filter>
+        <action android:name="android.intent.action.BOOT_COMPLETED"/>
+        <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED"/>
+        <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+        <action android:name="android.intent.action.USER_UNLOCKED"/>
+      </intent-filter>
+    </receiver>
+    <receiver android:name=".AutomationAlarmReceiver" android:exported="false" android:directBootAware="true"/>`;
+    xml = xml.replace('</application>', `${service}\n  </application>`);
+  }
   fs.writeFileSync(manifestPath, xml);
   console.log('Patched AndroidManifest.xml');
 }
@@ -50,15 +87,45 @@ function patchMainApplication() {
   const paths = findFiles(path.join(root, 'android'), 'MainApplication.kt');
   for (const p of paths) {
     let src = fs.readFileSync(p, 'utf8');
-    if (src.includes('LeadAgentSmsPackage')) continue;
-    src = src.replace(
-      'import com.facebook.react',
-      'import com.aibhive.leadagent.LeadAgentSmsPackage\nimport com.facebook.react',
-    );
-    src = src.replace(/PackageList\(this\)\.packages\.apply \{/, (m) => `${m}\n              add(LeadAgentSmsPackage())`);
+    if (!src.includes('import com.aibhive.leadagent.LeadAgentSmsPackage')) {
+      src = src.replace(
+        'import com.facebook.react',
+        'import com.aibhive.leadagent.LeadAgentSmsPackage\nimport com.facebook.react',
+      );
+    }
+    if (!src.includes('packages.add(LeadAgentSmsPackage())') && !src.includes('add(LeadAgentSmsPackage())')) {
+      src = src.replace(
+        /val packages = PackageList\(this\)\.packages[^\n]*/,
+        'val packages = PackageList(this).packages.toMutableList()\n            packages.add(LeadAgentSmsPackage())',
+      );
+    }
+    if (!src.includes('AutomationKeepAliveService.start')) {
+      src = src.replace(
+        'ApplicationLifecycleDispatcher.onApplicationCreate(this)',
+        `ApplicationLifecycleDispatcher.onApplicationCreate(this)
+    try {
+      AutomationKeepAliveService.start(this)
+    } catch (_: Exception) {
+    }`,
+      );
+    }
     fs.writeFileSync(p, src);
     console.log('Patched', p);
   }
+}
+
+function syncVersionFromAppJson() {
+  const gradlePath = path.join(root, 'android', 'app', 'build.gradle');
+  const appJsonPath = path.join(root, 'app.json');
+  if (!fs.existsSync(gradlePath) || !fs.existsSync(appJsonPath)) return;
+  const expo = JSON.parse(fs.readFileSync(appJsonPath, 'utf8')).expo || {};
+  const versionName = expo.version || '1.5.0';
+  const versionCode = expo.android?.versionCode || 11;
+  let src = fs.readFileSync(gradlePath, 'utf8');
+  src = src.replace(/versionCode\s+\d+/, `versionCode ${versionCode}`);
+  src = src.replace(/versionName\s+"[^"]*"/, `versionName "${versionName}"`);
+  fs.writeFileSync(gradlePath, src);
+  console.log(`Synced Android versionName ${versionName} versionCode ${versionCode}`);
 }
 
 function patchBundleEmbedded() {
@@ -85,4 +152,5 @@ copyNative();
 patchManifest();
 patchMainApplication();
 patchBundleEmbedded();
+syncVersionFromAppJson();
 console.log('Post-prebuild SMS bridge complete');

@@ -19,9 +19,21 @@ export async function setActiveBusinessId(id: string) {
   await AsyncStorage.setItem(KEYS.activeBusiness, id);
 }
 
+async function readJsonArray<T>(key: string): Promise<T[]> {
+  try {
+    const raw = await AsyncStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) throw new Error('expected array');
+    return parsed as T[];
+  } catch {
+    await AsyncStorage.removeItem(key).catch(() => {});
+    return [];
+  }
+}
+
 export async function getLocalBusinesses(): Promise<Business[]> {
-  const raw = await AsyncStorage.getItem(KEYS.businesses);
-  return raw ? JSON.parse(raw) : [];
+  return readJsonArray<Business>(KEYS.businesses);
 }
 
 export async function saveLocalBusinesses(businesses: Business[]) {
@@ -39,8 +51,7 @@ export async function updateBusinessLocal(businessId: string, patch: Partial<Bus
 }
 
 export async function getLocalLeads(businessId: string): Promise<Lead[]> {
-  const raw = await AsyncStorage.getItem(KEYS.leads(businessId));
-  return raw ? JSON.parse(raw) : [];
+  return readJsonArray<Lead>(KEYS.leads(businessId));
 }
 
 export async function saveLocalLeads(businessId: string, leads: Lead[]) {

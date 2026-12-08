@@ -22,21 +22,40 @@ class SmsReceiver : BroadcastReceiver() {
       sb.append(msg.messageBody ?: "")
     }
     val body = sb.toString()
-    pending.add(mapOf("from" to from, "body" to body, "at" to System.currentTimeMillis()))
-    val app = context.applicationContext as? ReactApplication
-    val reactCtx = app?.reactNativeHost?.reactInstanceManager?.currentReactContext as? ReactApplicationContext
-    if (reactCtx != null) {
-      LeadAgentSmsModule.emitInbound(reactCtx, from, body)
-    }
+    val pendingResult = goAsync()
+    val appContext = context.applicationContext
+    Thread {
+      var handled = false
+      try {
+        handled = LeadAgentApi.forwardInbound(appContext, from, body)
+        if (!handled) AutomationKeepAliveService.start(appContext)
+      } catch (_: Exception) {
+        LeadAgentStore.enqueueInbound(appContext, from, body)
+      } finally {
+        synchronized(pending) {
+          pending.add(mapOf("from" to from, "body" to body, "at" to System.currentTimeMillis(), "handled" to handled))
+          while (pending.size > 40) pending.removeAt(0)
+        }
+        val app = appContext as? ReactApplication
+        val reactCtx = app?.reactNativeHost?.reactInstanceManager?.currentReactContext as? ReactApplicationContext
+        if (reactCtx != null) {
+          LeadAgentSmsModule.emitInbound(reactCtx, from, body, handled)
+        }
+        pendingResult.finish()
+      }
+    }.start()
   }
 
   companion object {
     private val pending = mutableListOf<Map<String, Any>>()
+
     @JvmStatic
     fun drainPending(): List<Map<String, Any>> {
-      val copy = pending.toList()
-      pending.clear()
-      return copy
+      synchronized(pending) {
+        val copy = pending.toList()
+        pending.clear()
+        return copy
+      }
     }
   }
 }

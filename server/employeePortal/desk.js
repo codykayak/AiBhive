@@ -4,7 +4,7 @@ import { getDefaultBusiness, DEFAULT_BUSINESSES } from '../leadAgent/businessDef
 import { defaultWorkspaceUid } from '../leadAgent/workspaceAccess.js';
 import { normalizePhone, sendLeadSms } from '../leadAgent/smsProvider.js';
 import { personalizeOutbound } from '../leadAgent/outboundMessage.js';
-import { canSendOutbound } from '../leadAgent/automation.js';
+import { canSendOutbound, todayKey as leadAgentDayKey } from '../leadAgent/automation.js';
 import { incrementDailySms } from '../leadAgent/inboundHandler.js';
 import { registerOwnerOutboundTouch } from '../leadAgent/outreachSequence.js';
 import {
@@ -24,7 +24,7 @@ const COL = 'lead_agent_workspaces';
 const PROFILE_COL = 'employee_portal_profiles';
 
 function todayKey() {
-  return new Date().toISOString().slice(0, 10);
+  return leadAgentDayKey();
 }
 
 function businessRef(db, businessId) {

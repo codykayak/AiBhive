@@ -18,8 +18,9 @@ export const DEFAULT_BUSINESSES: Business[] = [
     minDelayMinutes: 6,
     maxDelayMinutes: 15,
     sendWindowStart: 9,
-    sendWindowEnd: 18,
+    sendWindowEnd: 20,
     sendTimezone: 'America/Los_Angeles',
+    sendWindowTimezone: 'America/Los_Angeles',
     outboundTemplate:
       "my name is Cody, I'm a real estate investor in Eugene. I'm wondering if you still own the property at {address} and if you may be interested in selling it?",
     greeting:

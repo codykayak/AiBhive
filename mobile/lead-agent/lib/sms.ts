@@ -1,8 +1,10 @@
 import { NativeModules, NativeEventEmitter, Platform } from 'react-native';
 
+type InboundSms = { from: string; body: string; at?: number; handled?: boolean };
+
 type SmsBridgeNative = {
   sendSms: (phone: string, body: string) => Promise<{ ok: boolean }>;
-  getRecentInbound: () => Promise<{ from: string; body: string; at: number }[]>;
+  getRecentInbound: () => Promise<InboundSms[]>;
 };
 
 const Native: SmsBridgeNative | undefined =
@@ -17,7 +19,7 @@ export async function sendSmsNative(phone: string, body: string) {
   return Native.sendSms(phone, body);
 }
 
-export function subscribeInbound(handler: (msg: { from: string; body: string }) => void) {
+export function subscribeInbound(handler: (msg: InboundSms) => void) {
   if (!NativeModules.LeadAgentSms) return () => {};
   const emitter = new NativeEventEmitter(NativeModules.LeadAgentSms);
   const sub = emitter.addListener('LeadAgentSmsReceived', handler);

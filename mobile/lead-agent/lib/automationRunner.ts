@@ -1,6 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { postInbound, reportDeviceSent } from './api';
-import { canSendNow, dayKey, personalizeOutbound, pickNextLead, randomDelayMs } from './localAutomation';
+import { canSendNow, dayKey, businessZone, personalizeOutbound, pickNextLead, randomDelayMs } from './localAutomation';
+import { KeepAlive, syncNativeSnapshot } from './keepAlive';
+import { Platform } from 'react-native';
 import { ensureSmsPermissions } from './permissions';
 import { sendSmsNative, subscribeInbound, pollInbound } from './sms';
 import { normalizePhone } from './api';
@@ -22,8 +24,12 @@ let unsubSms: (() => void) | null = null;
 let running = false;
 const seenInbound = new Set<string>();
 
-async function handleInbound(h: Handlers, from: string, body: string) {
+async function handleInbound(h: Handlers, from: string, body: string, handled = false) {
   const business = h.getBusiness();
+  if (handled) {
+    h.onLog(`Inbound ${from} (service forwarded it)`);
+    return;
+  }
   if (!business || !running || business.agentEnabled === false) return;
   const dedupeKey = `${from}:${body.slice(0, 80)}:${Math.floor(Date.now() / 60000)}`;
   if (seenInbound.has(dedupeKey)) return;
@@ -51,22 +57,29 @@ async function handleInbound(h: Handlers, from: string, body: string) {
 }
 
 async function loadCounts(): Promise<Record<string, Record<string, number>>> {
-  const raw = await AsyncStorage.getItem(COUNTS_KEY);
-  return raw ? JSON.parse(raw) : {};
+  try {
+    const raw = await AsyncStorage.getItem(COUNTS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    await AsyncStorage.removeItem(COUNTS_KEY).catch(() => {});
+    return {};
+  }
 }
 
-async function bumpCount(businessId: string) {
+async function bumpCount(businessId: string, timeZone?: string) {
   const counts = await loadCounts();
-  const dk = dayKey();
+  const dk = dayKey(timeZone);
   if (!counts[businessId]) counts[businessId] = {};
   counts[businessId][dk] = (counts[businessId][dk] || 0) + 1;
   await AsyncStorage.setItem(COUNTS_KEY, JSON.stringify(counts));
   return counts[businessId][dk];
 }
 
-export async function getSentTodayForBusiness(businessId: string) {
+export async function getSentTodayForBusiness(businessId: string, timeZone?: string) {
   const counts = await loadCounts();
-  return counts[businessId]?.[dayKey()] || 0;
+  return counts[businessId]?.[dayKey(timeZone)] || 0;
 }
 
 async function scheduleNext(h: Handlers) {
@@ -76,7 +89,7 @@ async function scheduleNext(h: Handlers) {
     h.onLog('Select a business first.');
     return;
   }
-  const sentToday = await getSentTodayForBusiness(business.id);
+  const sentToday = await getSentTodayForBusiness(business.id, businessZone(business));
   const gate = canSendNow(business, sentToday);
   if (!gate.ok) {
     h.onLog(`Waiting: ${gate.reason} (sent ${sentToday}/${gate.limit ?? business.dailySmsLimit})`);
@@ -102,7 +115,7 @@ async function scheduleNext(h: Handlers) {
       }
       const body = personalizeOutbound(business, lead);
       await sendSmsNative(lead.phone, body);
-      await bumpCount(business.id);
+      await bumpCount(business.id, businessZone(business));
       try {
         await reportDeviceSent(business.id, lead.id, lead.phone, body);
       } catch {
@@ -122,25 +135,40 @@ async function scheduleNext(h: Handlers) {
 }
 
 export async function startAutomation(h: Handlers) {
+  if (Platform.OS === 'android' && KeepAlive) {
+    await syncNativeSnapshot(h.getBusiness(), h.getLeads());
+    await KeepAlive.start();
+  }
   if (running) return;
   running = true;
   await AsyncStorage.setItem(RUNNING_KEY, '1');
-  h.onLog('Automation started — keep app open & screen on.');
-  unsubSms = subscribeInbound(async ({ from, body }) => {
-    await handleInbound(h, from, body);
+  h.onLog(
+    Platform.OS === 'android' && KeepAlive
+      ? 'Unattended outreach is on. You can leave this app.'
+      : 'Automation started — keep app open & screen on.',
+  );
+  unsubSms = subscribeInbound(async ({ from, body, handled }) => {
+    await handleInbound(h, from, body, Boolean(handled));
   });
   pollTimer = setInterval(async () => {
     if (!running) return;
     const batch = await pollInbound();
     for (const msg of batch) {
-      await handleInbound(h, msg.from, msg.body);
+      await handleInbound(h, msg.from, msg.body, Boolean(msg.handled));
     }
   }, 12_000);
-  scheduleNext(h);
+  if (!(Platform.OS === 'android' && KeepAlive)) scheduleNext(h);
 }
 
 export async function stopAutomation() {
   running = false;
+  if (KeepAlive) {
+    try {
+      await KeepAlive.stop();
+    } catch {
+      /* service keeps polling while paused */
+    }
+  }
   if (timer) clearTimeout(timer);
   timer = null;
   if (pollTimer) clearInterval(pollTimer);
@@ -169,7 +197,7 @@ export async function sendNextLeadNow(h: Handlers) {
   if (!ok) throw new Error('SMS permission denied.');
   const body = personalizeOutbound(business, lead);
   await sendSmsNative(lead.phone, body);
-  await bumpCount(business.id);
+  await bumpCount(business.id, businessZone(business));
   try {
     await reportDeviceSent(business.id, lead.id, lead.phone, body);
   } catch {

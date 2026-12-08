@@ -2,7 +2,6 @@ import React, { createContext, useContext, useEffect, useMemo, useState } from '
 import { DEFAULT_BUSINESSES } from '../lib/defaults';
 import {
   getActiveBusinessId,
-  getAuthToken,
   getLocalBusinesses,
   getLocalLeads,
   saveLocalBusinesses,
@@ -18,6 +17,7 @@ import {
   type WorkspaceMe,
 } from '../lib/api';
 import { signInWithGoogleMobile, signOutGoogleMobile } from '../lib/googleAuth';
+import { syncNativeSnapshot } from './keepAlive';
 import type { Business, Lead } from '../lib/types';
 
 type Ctx = {
@@ -40,10 +40,10 @@ type Ctx = {
 
 const AppCtx = createContext<Ctx | null>(null);
 
+let pushedLeadSync = false;
+
 async function mergeServerLeads(businessId: string, local: Lead[]): Promise<Lead[]> {
   try {
-    const token = await getAuthToken();
-    if (!token) return local;
     const { leads: remote } = await fetchLeadsFromServer(businessId);
     if (!remote?.length) return local;
     const byPhone = new Map<string, Lead>();
@@ -76,19 +76,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   };
 
   const refresh = async () => {
-    const stored = await getLocalBusinesses();
-    const merged = DEFAULT_BUSINESSES.map((d) => {
-      const s = stored.find((x) => x.id === d.id);
-      return s ? { ...d, ...s } : d;
-    });
-    const extras = stored.filter((s) => !DEFAULT_BUSINESSES.some((d) => d.id === s.id));
-    setBusinesses([...merged, ...extras]);
-    const aid = (await getActiveBusinessId()) || 'macrorei';
-    setActiveId(aid);
-    const local = await getLocalLeads(aid);
-    const synced = await mergeServerLeads(aid, local);
-    setLeads(synced);
-    await loadWorkspace();
+    try {
+      const stored = await getLocalBusinesses();
+      const merged = DEFAULT_BUSINESSES.map((d) => {
+        const s = stored.find((x) => x.id === d.id);
+        return s ? { ...d, ...s } : d;
+      });
+      const extras = stored.filter((s) => !DEFAULT_BUSINESSES.some((d) => d.id === s.id));
+      const all = [...merged, ...extras];
+      setBusinesses(all);
+      const aid = (await getActiveBusinessId()) || 'macrorei';
+      setActiveId(aid);
+      const local = await getLocalLeads(aid);
+      const synced = await mergeServerLeads(aid, local);
+      setLeads(synced);
+      const activeBiz = all.find((b) => b.id === aid) || null;
+      void syncNativeSnapshot(activeBiz, synced);
+      if (!pushedLeadSync && synced.length) {
+        pushedLeadSync = true;
+        void importLeadsBulk(aid, synced).catch(() => {
+          pushedLeadSync = false;
+        });
+      }
+      await loadWorkspace();
+    } catch {
+      setBusinesses(DEFAULT_BUSINESSES);
+    }
   };
 
   useEffect(() => {

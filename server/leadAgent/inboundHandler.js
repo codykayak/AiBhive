@@ -116,8 +116,23 @@ export async function processInboundSms(db, uid, businessId, business, { from, b
   return { leadId, reply: ai.reply, outbound, escalated: ai.escalated, optedOut: ai.optedOut };
 }
 
-export async function incrementDailySms(db, uid, businessId) {
-  const key = `smsSentByDay.${todayKey()}`;
+export async function incrementDailySms(db, uid, businessId, business) {
+  let source = business;
+  const hasTz = source && (source.sendWindowTimezone || source.sendTimezone);
+  if (!hasTz) {
+    try {
+      const snap = await db
+        .collection('lead_agent_workspaces')
+        .doc(uid)
+        .collection('businesses')
+        .doc(businessId)
+        .get();
+      source = { ...(snap.exists ? snap.data() : {}), ...(source || {}) };
+    } catch {
+      source = source || {};
+    }
+  }
+  const key = `smsSentByDay.${todayKey(source)}`;
   await db
     .collection('lead_agent_workspaces')
     .doc(uid)
