@@ -139,6 +139,13 @@ import {
   ipRateLimitMiddleware,
   requirePublicPlatformAiAllowed,
 } from './costProtection.js';
+import {
+  httpErrorMiddleware,
+  installAsyncHandlers,
+  installProcessGuards,
+  livenessPayload,
+  withFirestoreDeadlines,
+} from './runtimeGuard.js';
 
 dotenv.config({ path: '.env.local' });
 dotenv.config();
@@ -147,6 +154,8 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const app = express();
+installProcessGuards();
+installAsyncHandlers(app);
 // For Google Cloud Run, we listen on PORT (default 8080).
 const port = process.env.PORT || 8080;
 
@@ -172,7 +181,7 @@ console.log('[startup] Firebase Admin initialized', {
   serviceAccountFile: process.env.GOOGLE_APPLICATION_CREDENTIALS || '(metadata-server)',
 });
 
-const db = getFirestore(admin.app(), FIRESTORE_DATABASE_ID);
+const db = withFirestoreDeadlines(getFirestore(admin.app(), FIRESTORE_DATABASE_ID));
 
 // Maps a gRPC error code from Firestore Admin SDK into an actionable hint.
 // Codes are the gRPC canonical codes (https://grpc.io/docs/guides/status-codes/).
@@ -811,41 +820,27 @@ app.use((req, res, next) => {
   return defaultJsonParser(req, res, next);
 });
 
-// Lightweight health check for local dev / sandbox smoke tests
-app.get('/api/health', async (_req, res) => {
-  let firestoreOk = false;
-  let firestoreError = null;
-  try {
-    const probe = db.collection('leads').limit(1).get();
-    const timeout = new Promise((_, reject) =>
-      setTimeout(() => reject(new Error('Firestore probe timed out (check GOOGLE_APPLICATION_CREDENTIALS)')), 3000)
-    );
-    await Promise.race([probe, timeout]);
-    firestoreOk = true;
-  } catch (err) {
-    firestoreError = err.message || String(err);
-  }
-  return res.json({
-    ok: true,
-    uptimeSec: Math.round(process.uptime()),
-    port: Number(process.env.PORT) || 8080,
-    env: {
-      gemini: Boolean(process.env.GEMINI_API_KEY),
-      grok: Boolean(process.env.XAI_API_KEY || process.env.GROK_API_KEY),
-      cartesia: Boolean(process.env.CARTESIA_API_KEY),
-      stripe: Boolean(process.env.STRIPE_SECRET_KEY),
-      googleCredentials: Boolean(process.env.GOOGLE_APPLICATION_CREDENTIALS),
-      firecrawl: intelCloudKeyStatus().firecrawl,
-      serpapi: intelCloudKeyStatus().serpapi,
-      anthropic: intelLlmStatus().claude,
-      jobsEmail: {
-        notifyTo: jobsNotifyTo(),
-        smtp: smtpConfigured(),
-        resend: Boolean(process.env.RESEND_API_KEY?.trim()),
-      },
+// Liveness for Cloud Run / local smoke tests. Must not call Firestore:
+// a blocked probe made this route take 3s and left the read running, and an
+// uncaught rejection on any other Firestore route then exited the process.
+app.get('/api/health', (_req, res) => {
+  const body = livenessPayload();
+  body.env = {
+    gemini: Boolean(process.env.GEMINI_API_KEY),
+    grok: Boolean(process.env.XAI_API_KEY || process.env.GROK_API_KEY),
+    cartesia: Boolean(process.env.CARTESIA_API_KEY),
+    stripe: Boolean(process.env.STRIPE_SECRET_KEY),
+    googleCredentials: Boolean(process.env.GOOGLE_APPLICATION_CREDENTIALS),
+    firecrawl: intelCloudKeyStatus().firecrawl,
+    serpapi: intelCloudKeyStatus().serpapi,
+    anthropic: intelLlmStatus().claude,
+    jobsEmail: {
+      notifyTo: jobsNotifyTo(),
+      smtp: smtpConfigured(),
+      resend: Boolean(process.env.RESEND_API_KEY?.trim()),
     },
-    firestore: { ok: firestoreOk, error: firestoreError },
-  });
+  };
+  return res.json(body);
 });
 
 // --- Admin API (uses named Firestore DB — same as checkout) ---
@@ -860,7 +855,7 @@ app.get('/api/intel-gathering/dbpr', async (req, res) => {
       console.error('Initial DB fetch failed (possibly missing ADC credentials):', dbError.message);
       // Fallback for local testing or credential issues
       const fallbackApp = admin.apps.find(a => a.name === 'fallback_adc') || admin.initializeApp({}, 'fallback_adc');
-      const defaultDb = getFirestore(fallbackApp);
+      const defaultDb = withFirestoreDeadlines(getFirestore(fallbackApp));
       try {
         snapshot = await defaultDb.collection('intel_dbpr_records').limit(limit).get();
       } catch (fallbackError) {
@@ -3657,6 +3652,8 @@ app.use(express.static(path.join(__dirname, '../dist')));
 app.get('*', (req, res) => {
   res.sendFile(resolveSpaIndexHtml(req.path));
 });
+
+app.use(httpErrorMiddleware);
 
 app.listen(port, () => {
   console.log(`Server is running on port ${port}`);
