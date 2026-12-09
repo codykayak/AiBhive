@@ -51,7 +51,7 @@ if (firebaseGzUrl) {
   manifest.firebaseGzUrl = firebaseGzUrl;
 }
 
-manifest.releaseNotes = `${version} (versionCode ${versionCode}) — Allow and start cannot hang. Heartbeat on service start. Weekday first text 9 AM Pacific, weekends 11 AM, stop by 8 PM. Remote test text to the owner number.`;
+manifest.releaseNotes = `${version} (versionCode ${versionCode}) — Texts go out every 6-15 minutes (the spacing set on the server) up to the daily cap, instead of a random 5-15 a day spread over the whole day. Weekday first text 9 AM Pacific, weekends 11 AM, stop by 8 PM.`;
 
 fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 console.log('Updated', manifestPath);

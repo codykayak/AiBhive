@@ -86,41 +86,44 @@ object AutomationClock {
     if (target <= 0 || sentAlready >= target) {
       return Decision(false, millisUntil(WAKE_HOUR, 0, nowCal), "daily target reached ($sentAlready/$target)")
     }
+    val minGap = minGapMs(minDelayMin)
+    val maxGap = maxGapMs(minDelayMin, maxDelayMin)
     if (nextEligibleAt > nowCal.timeInMillis) {
-      return Decision(false, nextEligibleAt - nowCal.timeInMillis, "spacing through the day")
+      // Cap the stored wait at the configured max spacing (from now, and from the last send)
+      // so a stale value saved by an older build cannot stall outreach for hours.
+      var wait = (nextEligibleAt - nowCal.timeInMillis).coerceAtMost(maxGap)
+      if (lastSendAtMillis > 0) {
+        val since = nowCal.timeInMillis - lastSendAtMillis
+        if (since >= 0) wait = minOf(wait, maxGap - since)
+      }
+      if (wait > 0) return Decision(false, wait, "spacing")
     }
-    val minGap = maxOf(minDelayMin, 6).coerceAtLeast(6) * 60_000L
     if (lastSendAtMillis > 0) {
       val since = nowCal.timeInMillis - lastSendAtMillis
       if (since in 0 until minGap) {
         return Decision(false, minGap - since, "pacing")
       }
     }
-    return Decision(true, gapAfterSend(sentAlready + 1, target, nowCal, end, minDelayMin, maxDelayMin), "send")
+    return Decision(true, gapAfterSend(minDelayMin, maxDelayMin), "send")
   }
 
-  fun gapAfterSend(
-    sentAfterThis: Int,
-    target: Int,
-    nowCal: Calendar,
-    endHour: Int,
-    minDelayMin: Int,
-    maxDelayMin: Int,
-  ): Long {
-    val minGap = maxOf(minDelayMin, 6).coerceAtLeast(6) * 60_000L
-    val maxGap = maxOf(maxDelayMin, 15).coerceAtLeast(6) * 60_000L
-    val spread = (maxGap - minGap).coerceAtLeast(1L)
-    val floor = minGap + kotlin.random.Random.nextLong(spread)
-    val end = (nowCal.clone() as Calendar).apply {
-      set(Calendar.HOUR_OF_DAY, endHour)
-      set(Calendar.MINUTE, 0)
-      set(Calendar.SECOND, 0)
-      set(Calendar.MILLISECOND, 0)
-    }
-    val timeLeft = (end.timeInMillis - nowCal.timeInMillis).coerceAtLeast(minGap)
-    val remaining = (target - sentAfterThis).coerceAtLeast(1)
-    val even = timeLeft / remaining
-    val jittered = even * (70 + kotlin.random.Random.nextInt(41)) / 100
-    return maxOf(floor, jittered).coerceAtMost(timeLeft)
+  /** Configured min spacing, never under 6 minutes. */
+  fun minGapMs(minDelayMin: Int): Long = minDelayMin.coerceAtLeast(MIN_SPACING_MINUTES) * 60_000L
+
+  /** Configured max spacing, never under the min. */
+  fun maxGapMs(minDelayMin: Int, maxDelayMin: Int): Long = maxOf(minGapMs(minDelayMin), maxDelayMin * 60_000L)
+
+  const val MIN_SPACING_MINUTES = 6
+
+  /**
+   * Wait after a send: a random gap between the configured min and max spacing.
+   * (Before 1.6.1 this spread a random 5-15 "target" over the rest of the day, which made
+   * gaps of 1-2 hours and ignored the daily cap and spacing settings.)
+   */
+  fun gapAfterSend(minDelayMin: Int, maxDelayMin: Int, random: kotlin.random.Random = kotlin.random.Random): Long {
+    val minGap = minGapMs(minDelayMin)
+    val maxGap = maxGapMs(minDelayMin, maxDelayMin)
+    if (maxGap <= minGap) return minGap
+    return minGap + random.nextLong(maxGap - minGap + 1)
   }
 }

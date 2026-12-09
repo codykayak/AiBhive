@@ -122,17 +122,11 @@ object LeadAgentStore {
     return arr
   }
 
-  fun targetForToday(context: Context, limit: Int): Int {
-    val p = prefs(context)
-    val day = dayKey()
-    if (p.getString("targetDay", "") == day && p.contains("target")) {
-      return p.getInt("target", 0)
-    }
-    val cap = limit.coerceAtLeast(0)
-    val pick = if (cap == 0) 0 else (5 + kotlin.random.Random.nextInt(11)).coerceAtMost(cap)
-    p.edit().putString("targetDay", day).putInt("target", pick).apply()
-    return pick
-  }
+  /**
+   * Today's send target is the live daily cap from the server (dailySmsLimit).
+   * Older builds stored a random 5-15 pick per day, which ignored cap changes.
+   */
+  fun targetForToday(@Suppress("UNUSED_PARAMETER") context: Context, limit: Int): Int = limit.coerceAtLeast(0)
 
   fun lastAckedCommand(context: Context): String {
     return prefs(context).getString("ackedCommand", "").orEmpty()
