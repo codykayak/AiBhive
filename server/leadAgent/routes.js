@@ -349,7 +349,7 @@ export function registerLeadAgentRoutes(app, db) {
         ...body,
         ...phoneFields,
         updatedAt: FieldValue.serverTimestamp(),
-        createdAt: body.createdAt || FieldValue.serverTimestamp(),
+        createdAt: body.createdAt || existing.createdAt || FieldValue.serverTimestamp(),
       },
       { merge: true },
     );
