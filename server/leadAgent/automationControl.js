@@ -8,7 +8,7 @@ import {
   sendWindowSettings,
   todayKey,
 } from './automation.js';
-import { heartbeatWriteNeeded, invalidateBusiness, loadCachedBusiness, rememberBusiness } from './readCache.js';
+import { heartbeatWriteNeeded, invalidateBusiness, loadFreshBusiness, rememberBusiness } from './readCache.js';
 
 const COL = 'lead_agent_workspaces';
 const SILENT_AFTER_MS = 3 * 60 * 1000;
@@ -204,7 +204,7 @@ export async function createAutomationCommand(db, { uid, businessId, action, com
 
 export async function recordAutomationHeartbeat(db, { uid, businessId, body = {}, business }) {
   const ref = businessRef(db, uid, businessId);
-  const stored = business?.id ? business : await loadCachedBusiness(db, uid, businessId);
+  const stored = business?.id ? business : await loadFreshBusiness(db, uid, businessId);
   const nowIso = new Date().toISOString();
   const heartbeat = {
     running: Boolean(body.running),
@@ -317,6 +317,6 @@ export async function recordAutomationHeartbeat(db, { uid, businessId, body = {}
 }
 
 export async function readAutomationStatus(db, { uid, businessId, business }) {
-  const stored = business?.id ? business : await loadCachedBusiness(db, uid, businessId);
+  const stored = business?.id ? business : await loadFreshBusiness(db, uid, businessId);
   return automationStatusPayload({ ...stored, id: businessId }, businessId);
 }

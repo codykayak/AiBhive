@@ -150,8 +150,20 @@ export function randomDelayMs(business) {
   return min + Math.floor(Math.random() * (max - min + 1));
 }
 
+/**
+ * Sends counted today. Sums two shapes of the same counter:
+ *  - smsSentByDay: { 'YYYY-MM-DD': n }  (current, nested map)
+ *  - a literal top-level field named 'smsSentByDay.YYYY-MM-DD'. An earlier bug wrote
+ *    increments with set({ 'smsSentByDay.<day>': increment(1) }, { merge: true }), and
+ *    Firestore set() does not expand dotted names, so those increments landed in a
+ *    literal field. Counting it keeps sends made before the fix on the books.
+ * The two shapes never receive the same increment, so adding them is correct.
+ */
 export function getSentTodayLocal(business, now = new Date()) {
-  return Number(business?.smsSentByDay?.[todayKey(business, now)] || 0);
+  const key = todayKey(business, now);
+  const nested = Number(business?.smsSentByDay?.[key] || 0);
+  const literal = Number(business?.[`smsSentByDay.${key}`] || 0);
+  return (Number.isFinite(nested) ? nested : 0) + (Number.isFinite(literal) ? literal : 0);
 }
 
 export function canSendOutbound(business, now = new Date()) {
