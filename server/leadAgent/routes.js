@@ -37,6 +37,7 @@ import {
   leadListLimit,
   leadListSince,
   loadCachedBusiness,
+  loadFreshBusiness,
   shouldSkipPhoneOutreachTick,
 } from './readCache.js';
 import { processInboundSms, incrementDailySms as incrementDailySmsShared } from './inboundHandler.js';
@@ -91,6 +92,10 @@ function mergeBusiness(defaults, stored) {
 
 async function getBusinessDoc(db, uid, businessId) {
   return loadCachedBusiness(db, uid, businessId);
+}
+
+async function getFreshBusinessDoc(db, uid, businessId) {
+  return loadFreshBusiness(db, uid, businessId);
 }
 
 async function incrementDailySms(db, uid, businessId) {
@@ -250,6 +255,8 @@ export function registerLeadAgentRoutes(app, db) {
       updatedAt: FieldValue.serverTimestamp(),
     };
     delete payload.twilioToken;
+    // The daily send counter is server-owned; a settings save must never overwrite it.
+    for (const k of Object.keys(payload)) if (k === 'smsSentByDay' || k.startsWith('smsSentByDay.')) delete payload[k];
     if (body.twilioToken) payload.twilioTokenSet = true;
     await businessRef(db, wsUid(user), businessId).set(payload, { merge: true });
     invalidateBusiness(wsUid(user), businessId);
@@ -425,7 +432,7 @@ export function registerLeadAgentRoutes(app, db) {
     const user = await auth(req, res, { minRole: 'editor' });
     if (!user) return;
     const { businessId } = req.params;
-    const business = await getBusinessDoc(db, wsUid(user), businessId);
+    const business = await getFreshBusinessDoc(db, wsUid(user), businessId);
     const quota = canSendOutbound(business);
     if (!quota.ok) return res.status(429).json({ error: quota.reason, ...quota });
 
@@ -540,7 +547,7 @@ export function registerLeadAgentRoutes(app, db) {
         { merge: true },
       );
     }
-    const business = await getBusinessDoc(db, wsUid(user), businessId);
+    const business = await getFreshBusinessDoc(db, wsUid(user), businessId);
     const quota = await canSendSms(business);
     return res.json({ ok: true, to: normalizePhone(to), quota });
   });
