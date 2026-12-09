@@ -107,6 +107,7 @@ class AutomationKeepAliveService : Service() {
           park(60_000)
           continue
         }
+        LeadAgentStore.noteServerSent(this, beat.serverSent)
         val sent = LeadAgentStore.sentToday(this)
         val target = LeadAgentStore.targetForToday(this, beat.dailyLimit)
         if (beat.dailyLimit > 0 && beat.serverSent >= beat.dailyLimit) {
