@@ -133,13 +133,15 @@ export async function incrementDailySms(db, uid, businessId, business) {
       source = source || {};
     }
   }
-  const key = `smsSentByDay.${todayKey(source)}`;
+  const day = todayKey(source);
+  // Nested map, NOT a dotted key: set() with { merge: true } treats 'a.b' as a literal
+  // field name (only update() expands dots), which is why the counter used to stay at 0.
   await db
     .collection('lead_agent_workspaces')
     .doc(uid)
     .collection('businesses')
     .doc(businessId)
-    .set({ [key]: FieldValue.increment(1), updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+    .set({ smsSentByDay: { [day]: FieldValue.increment(1) }, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
   invalidateBusiness(uid, businessId);
 }
 

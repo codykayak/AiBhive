@@ -44,6 +44,16 @@ export async function loadCachedBusiness(db, uid, businessId) {
   return cacheSet(key, merged, BUSINESS_TTL_MS);
 }
 
+/**
+ * Always reads Firestore (bypasses the TTL cache) and refreshes the cache. Use for
+ * anything that enforces the daily SMS cap: the cache is per Cloud Run instance, so a
+ * send counted on another instance would otherwise stay invisible for up to 90 s.
+ */
+export async function loadFreshBusiness(db, uid, businessId) {
+  cacheDel(businessCacheKey(uid, businessId));
+  return loadCachedBusiness(db, uid, businessId);
+}
+
 export function rememberBusiness(uid, businessId, business) {
   return cacheSet(businessCacheKey(uid, businessId), { ...business, id: businessId }, BUSINESS_TTL_MS);
 }
