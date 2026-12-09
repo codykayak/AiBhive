@@ -2,6 +2,7 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { normalizePhone } from './smsProvider.js';
 import { resolveMacroreiGrokVoicePhone } from '../macroreiVoiceInstructions.js';
 import { defaultWorkspaceUid } from './workspaceAccess.js';
+import { findLeadDocByPhone } from './phoneQueue.js';
 
 export function twimlEscape(s) {
   return String(s || '')
@@ -62,12 +63,12 @@ export async function recordInboundReturnCall(db, uid, businessId, fromPhone, me
     .doc(businessId)
     .collection('leads');
 
-  const q = await leadsCol.where('phone', '==', phone).limit(1).get();
+  const found = await findLeadDocByPhone(leadsCol, phone);
   let leadId;
   let lead = null;
-  if (!q.empty) {
-    leadId = q.docs[0].id;
-    lead = q.docs[0].data();
+  if (found) {
+    leadId = found.id;
+    lead = found.data();
   } else {
     leadId = db.collection('_').doc().id;
     lead = { phone, name: '', status: 'replied', agentPaused: false, optedOut: false };

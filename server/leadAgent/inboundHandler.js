@@ -5,6 +5,7 @@ import { sendLeadSms, normalizePhone } from './smsProvider.js';
 import { canSendReplySms, getSentTodayLocal, todayKey } from './automation.js';
 import { applyEscalationToLead, notifyEscalationContacts } from './escalationOps.js';
 import { createEscalationCalendarEvent } from '../employeePortal/googleCalendar.js';
+import { findLeadDocByPhone } from './phoneQueue.js';
 
 export async function processInboundSms(db, uid, businessId, business, { from, body: inbound, leadId: explicitLeadId }) {
   const phone = normalizePhone(from);
@@ -17,18 +18,13 @@ export async function processInboundSms(db, uid, businessId, business, { from, b
   const messagesRef = (bid, lid) => leadsRef(bid, lid).collection('messages');
 
   if (!leadId) {
-    const q = await db
-      .collection('lead_agent_workspaces')
-      .doc(uid)
-      .collection('businesses')
-      .doc(businessId)
-      .collection('leads')
-      .where('phone', '==', phone)
-      .limit(1)
-      .get();
-    if (!q.empty) {
-      leadId = q.docs[0].id;
-      lead = q.docs[0].data();
+    const found = await findLeadDocByPhone(
+      db.collection('lead_agent_workspaces').doc(uid).collection('businesses').doc(businessId).collection('leads'),
+      phone,
+    );
+    if (found) {
+      leadId = found.id;
+      lead = found.data();
     }
   } else {
     const snap = await leadsRef(businessId, leadId).get();
@@ -60,6 +56,9 @@ export async function processInboundSms(db, uid, businessId, business, { from, b
   const updates = {
     status: 'replied',
     ownerReplied: true,
+    // A reply from any of the property's numbers stops texting its other numbers.
+    hasPendingPhones: false,
+    repliedFromPhone: phone,
     outreachStage: 'replied',
     lastContactAt: FieldValue.serverTimestamp(),
     updatedAt: FieldValue.serverTimestamp(),
