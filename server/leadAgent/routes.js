@@ -19,7 +19,6 @@ import {
 import {
   canSendOutbound,
   getSentTodayLocal,
-  pickNextLead,
   personalizeOutbound,
   randomDelayMs,
   todayKey,
@@ -42,6 +41,14 @@ import {
 } from './readCache.js';
 import { processInboundSms, incrementDailySms as incrementDailySmsShared } from './inboundHandler.js';
 import { registerOwnerOutboundTouch, runOutreachTick } from './outreachSequence.js';
+import {
+  buildPhoneFields,
+  findLeadDocByPhone,
+  normalizeNumberInputs,
+  phoneKey,
+  pickNextPhoneTarget,
+  sentPatch,
+} from './phoneQueue.js';
 import {
   assertLeadAgentTwilioWebhook,
   buildInboundReturnCallTwiml,
@@ -324,12 +331,23 @@ export function registerLeadAgentRoutes(app, db) {
     const user = await auth(req, res, { minRole: 'editor' });
     if (!user) return;
     const { businessId, leadId } = req.params;
-    const body = req.body || {};
-    const phone = normalizePhone(body.phone);
-    await leadsRef(db, wsUid(user), businessId).doc(leadId).set(
+    const { phoneNumbers, phones: phonesIn, phoneInfo: _ignoredInfo, hasPendingPhones: _ignoredPending, ...body } = req.body || {};
+    const ref = leadsRef(db, wsUid(user), businessId).doc(leadId);
+    const existingSnap = await ref.get();
+    const existing = existingSnap.exists ? existingSnap.data() : {};
+    // Only touch phone fields when the caller sent a phone or a phoneNumbers list.
+    // (Omitting both must not blank the primary number.)
+    const touchPhones = body.phone != null || Array.isArray(phoneNumbers) || Array.isArray(phonesIn);
+    const phoneFields = touchPhones
+      ? buildPhoneFields(existing, {
+          phone: body.phone != null ? normalizePhone(body.phone) : undefined,
+          numbers: [...(Array.isArray(phoneNumbers) ? phoneNumbers : []), ...(Array.isArray(phonesIn) ? phonesIn : [])],
+        })
+      : {};
+    await ref.set(
       {
         ...body,
-        phone,
+        ...phoneFields,
         updatedAt: FieldValue.serverTimestamp(),
         createdAt: body.createdAt || FieldValue.serverTimestamp(),
       },
@@ -346,14 +364,41 @@ export function registerLeadAgentRoutes(app, db) {
     const { businessId } = req.params;
     const items = Array.isArray(req.body?.leads) ? req.body.leads : [];
     let imported = 0;
+    // Numbers already on any lead are not attached to a second lead (one text per number, ever).
+    const takenBy = new Map();
+    if (items.some((it) => Array.isArray(it.phones) || Array.isArray(it.phoneNumbers))) {
+      const all = await leadsRef(db, wsUid(user), businessId).select('phone', 'phones').get();
+      for (const d of all.docs) {
+        const data = d.data();
+        for (const n of [data.phone, ...(Array.isArray(data.phones) ? data.phones : [])]) {
+          const k = phoneKey(n);
+          if (k) takenBy.set(k, d.id);
+        }
+      }
+    }
     for (const item of items.slice(0, 500)) {
-      const phone = normalizePhone(item.phone);
-      if (phone.replace(/\D/g, '').length < 10) continue;
+      const listed = normalizeNumberInputs([
+        ...(Array.isArray(item.phoneNumbers) ? item.phoneNumbers : []),
+        ...(Array.isArray(item.phones) ? item.phones : []),
+        ...(item.phone ? [item.phone] : []),
+      ]);
       const id = String(item.id || randomUUID());
+      const usable = listed.filter((n) => !takenBy.has(n.key) || takenBy.get(n.key) === id);
+      const primaryKey = phoneKey(item.phone);
+      const primary = usable.find((n) => n.key === primaryKey) || usable[0];
+      if (listed.length && !usable.length) continue; // every number already belongs to another lead
+      const phone = primary ? primary.phone : normalizePhone(item.phone);
+      if (phone.replace(/\D/g, '').length < 10) continue;
+      for (const n of usable) takenBy.set(n.key, id);
+      const existingSnap = await leadsRef(db, wsUid(user), businessId).doc(id).get();
+      const phoneFields = buildPhoneFields(existingSnap.exists ? existingSnap.data() : {}, {
+        phone,
+        numbers: usable,
+      });
       await leadsRef(db, wsUid(user), businessId).doc(id).set(
         {
           name: String(item.name || '').slice(0, 200),
-          phone,
+          ...phoneFields,
           propertyAddress: String(item.propertyAddress || item.notes || '').slice(0, 500),
           notes: String(item.notes || item.propertyAddress || '').slice(0, 2000),
           status: item.status || 'new',
@@ -441,22 +486,28 @@ export function registerLeadAgentRoutes(app, db) {
         .map((p) => normalizePhone(p))
         .filter(Boolean),
     );
-    const notExcluded = (rows) =>
-      exclude.size ? rows.filter((l) => !exclude.has(normalizePhone(l.phone))) : rows;
-    const localLeads = Array.isArray(req.body?.leads) ? req.body.leads : null;
-    let lead = localLeads ? pickNextLead(notExcluded(localLeads), business) : null;
-    if (!lead) {
-      const snap = await leadsRef(db, wsUid(user), businessId).where('status', '==', 'new').limit(5).get();
-      const fromDb = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      lead = pickNextLead(notExcluded(fromDb), business);
+    // Server-side queue: one entry per phone number, not per lead. The phone's own lead
+    // cache (req.body.leads) is ignored because it only knows each lead's primary number.
+    const pendingSnap = await leadsRef(db, wsUid(user), businessId).where('hasPendingPhones', '==', true).limit(120).get();
+    let pool = pendingSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    let target = pickNextPhoneTarget(pool, { exclude, preferAddress: business?.id === 'macrorei' });
+    if (!target) {
+      // Leads imported before multi-number support have no hasPendingPhones flag.
+      const legacySnap = await leadsRef(db, wsUid(user), businessId).where('status', '==', 'new').limit(25).get();
+      pool = legacySnap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((l) => l.hasPendingPhones === undefined);
+      target = pickNextPhoneTarget(pool, { exclude, preferAddress: business?.id === 'macrorei' });
     }
-    if (!lead) return res.json({ done: true, reason: 'no_leads', quota });
+    if (!target) return res.json({ done: true, reason: 'no_leads', quota });
 
+    const { lead, entry } = target;
     const body = req.body?.body || personalizeOutbound(business, lead);
     return res.json({
       done: false,
       leadId: lead.id,
-      phone: lead.phone,
+      phone: entry.phone,
+      phoneType: entry.type || null,
+      numbersTextedForLead: target.textedCount,
+      numbersRemainingForLead: target.remaining,
       body,
       waitMs: randomDelayMs(business),
       quota,
@@ -538,12 +589,23 @@ export function registerLeadAgentRoutes(app, db) {
       await messagesRef(db, wsUid(user), businessId, leadId).add({
         direction: 'outbound',
         body,
+        to: normalizePhone(to) || null,
         provider: 'phone',
         at: FieldValue.serverTimestamp(),
         automated: Boolean(req.body?.automated),
       });
-      await leadsRef(db, wsUid(user), businessId).doc(leadId).set(
-        { status: 'texted', lastContactAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp() },
+      const leadRef = leadsRef(db, wsUid(user), businessId).doc(leadId);
+      const leadSnap = await leadRef.get();
+      // Record which number got the text so the others can still be queued (and this one never repeats).
+      const numberPatch = leadSnap.exists && to ? sentPatch(leadSnap.data(), to) : {};
+      await leadRef.set(
+        {
+          status: 'texted',
+          textCount: FieldValue.increment(1),
+          ...numberPatch,
+          lastContactAt: FieldValue.serverTimestamp(),
+          updatedAt: FieldValue.serverTimestamp(),
+        },
         { merge: true },
       );
     }
@@ -566,11 +628,11 @@ export function registerLeadAgentRoutes(app, db) {
     // Internal forward — reuse inbound handler logic inline
     const business = await getBusinessDoc(db, uid, businessId);
     let leadId;
-    const q = await leadsRef(db, uid, businessId).where('phone', '==', from).limit(1).get();
+    const found = await findLeadDocByPhone(leadsRef(db, uid, businessId), from);
     let lead = null;
-    if (!q.empty) {
-      leadId = q.docs[0].id;
-      lead = q.docs[0].data();
+    if (found) {
+      leadId = found.id;
+      lead = found.data();
     } else {
       leadId = db.collection('_').doc().id;
       lead = { phone: from, status: 'replied' };
