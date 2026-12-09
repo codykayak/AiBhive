@@ -18,6 +18,7 @@ import {
   resolveMacroreiGrokVoicePhone,
   resolveMacroreiMarketingPhone,
 } from './macroreiVoiceInstructions.js';
+import { findLeadDocByPhone } from './leadAgent/phoneQueue.js';
 
 const XAI_CLIENT_SECRETS = 'https://api.x.ai/v1/realtime/client_secrets';
 const TOKEN_TTL_SECONDS = 1800;
@@ -141,8 +142,8 @@ export function registerMacroreiVoiceRoutes(app, db) {
           .doc(businessId)
           .collection('leads');
         if (phone) {
-          const q = await leadsCol.where('phone', '==', phone).limit(1).get();
-          if (!q.empty) leadId = q.docs[0].id;
+          const found = await findLeadDocByPhone(leadsCol, phone);
+          if (found) leadId = found.id;
         }
         if (!leadId) {
           leadId = db.collection('_').doc().id;
