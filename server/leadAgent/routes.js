@@ -465,7 +465,8 @@ export function registerLeadAgentRoutes(app, db) {
     const business = await getBusinessDoc(db, wsUid(user), businessId);
     try {
       const result = await processInboundSms(db, wsUid(user), businessId, business, req.body || {});
-      if (result.reply) await incrementDailySms(db, wsUid(user), businessId);
+      // Phone-mode Grok replies are sent on-device; only count toward the daily cap when the server actually sent SMS (Twilio).
+      if (result.outbound?.sent) await incrementDailySms(db, wsUid(user), businessId);
       return res.json(result);
     } catch (e) {
       return res.status(400).json({ error: e.message || 'inbound failed' });

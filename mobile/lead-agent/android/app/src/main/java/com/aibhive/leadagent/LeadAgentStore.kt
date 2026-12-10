@@ -128,6 +128,21 @@ object LeadAgentStore {
    */
   fun targetForToday(@Suppress("UNUSED_PARAMETER") context: Context, limit: Int): Int = limit.coerceAtLeast(0)
 
+  /** Drops the pre-1.6.1 random daily target cached in prefs (5–15), which capped sends below dailySmsLimit. */
+  fun clearLegacyDailyTarget(context: Context) {
+    prefs(context).edit().remove("target").remove("targetDay").apply()
+  }
+
+  fun cachedDailyLimit(context: Context): Int {
+    return try {
+      val text = businessFile(context).takeIf { it.exists() }?.readText().orEmpty()
+      val obj = if (text.startsWith("{")) org.json.JSONObject(text) else org.json.JSONObject()
+      obj.optInt("dailySmsLimit", 25).coerceAtLeast(0)
+    } catch (_: Exception) {
+      25
+    }
+  }
+
   fun lastAckedCommand(context: Context): String {
     return prefs(context).getString("ackedCommand", "").orEmpty()
   }
