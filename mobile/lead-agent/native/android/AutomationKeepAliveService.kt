@@ -107,10 +107,10 @@ class AutomationKeepAliveService : Service() {
           park(60_000)
           continue
         }
-        LeadAgentStore.noteServerSent(this, beat.serverSent)
         val sent = LeadAgentStore.sentToday(this)
-        val target = LeadAgentStore.targetForToday(this, beat.dailyLimit)
-        if (beat.dailyLimit > 0 && beat.serverSent >= beat.dailyLimit) {
+        val limit = beat.dailyLimit.coerceAtLeast(0)
+        val target = LeadAgentStore.targetForToday(this, limit)
+        if (limit > 0 && sent >= limit) {
           show("Daily cap reached · $sent/$target")
           park(AutomationClock.millisUntil(AutomationClock.WAKE_HOUR, 0).coerceAtMost(15 * 60 * 1000))
           continue

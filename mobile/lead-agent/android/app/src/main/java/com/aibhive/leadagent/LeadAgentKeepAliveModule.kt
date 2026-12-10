@@ -46,6 +46,8 @@ class LeadAgentKeepAliveModule(private val reactContext: ReactApplicationContext
   @ReactMethod
   fun start(promise: Promise) {
     try {
+      LeadAgentStore.clearLegacyDailyTarget(reactContext)
+      LeadAgentStore.setNextEligible(reactContext, 0L)
       LeadAgentStore.setOnboarded(reactContext)
       LeadAgentStore.setEnabled(reactContext, true)
       AutomationKeepAliveService.start(reactContext)
@@ -53,6 +55,16 @@ class LeadAgentKeepAliveModule(private val reactContext: ReactApplicationContext
       promise.resolve(true)
     } catch (e: Exception) {
       promise.reject("KEEPALIVE_START", e.message, e)
+    }
+  }
+
+  @ReactMethod
+  fun sendOneOutbound(promise: Promise) {
+    try {
+      val ok = LeadAgentApi.sendNext(reactContext)
+      promise.resolve(ok)
+    } catch (e: Exception) {
+      promise.reject("OUTBOUND_SEND", e.message, e)
     }
   }
 
@@ -68,7 +80,7 @@ class LeadAgentKeepAliveModule(private val reactContext: ReactApplicationContext
     val map = Arguments.createMap()
     map.putBoolean("enabled", LeadAgentStore.isEnabled(reactContext))
     map.putInt("sentToday", LeadAgentStore.sentToday(reactContext))
-    map.putInt("target", LeadAgentStore.prefs(reactContext).getInt("target", 0))
+    map.putInt("target", LeadAgentStore.cachedDailyLimit(reactContext))
     map.putString("dayKey", LeadAgentStore.dayKey())
     map.putString("log", LeadAgentStore.prefs(reactContext).getString("log", ""))
     map.putString("appVersion", BuildConfig.VERSION_NAME)
