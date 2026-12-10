@@ -1,12 +1,12 @@
 {
-  "shippedNativeVersion": "1.6.1",
-  "versionCode": 13,
-  "sourceVersion": "1.6.1",
+  "shippedNativeVersion": "1.6.2",
+  "versionCode": 14,
+  "sourceVersion": "1.6.2",
   "appName": "AiBhive Lead Agent",
-  "downloadUrl": "https://firebasestorage.googleapis.com/v0/b/gen-lang-client-0787280773.firebasestorage.app/o/leads%2Flead-agent-apk-1796847398338%2Faibhive-lead-agent.apk?alt=media&token=99758bea-e5e8-46b0-b889-670b559a1ca4",
-  "fullApkUrl": "https://firebasestorage.googleapis.com/v0/b/gen-lang-client-0787280773.firebasestorage.app/o/leads%2Flead-agent-apk-1796847398338%2Faibhive-lead-agent.apk?alt=media&token=99758bea-e5e8-46b0-b889-670b559a1ca4",
-  "releaseNotes": "1.6.1 (versionCode 13) — Texts go out every 6-15 minutes (the spacing set on the server) up to the daily cap, instead of a random 5-15 a day spread over the whole day. Weekday first text 9 AM Pacific, weekends 11 AM, stop by 8 PM.",
-  "publishedAt": "2026-12-09T20:16:50.367Z",
-  "firebaseApkUrl": "https://firebasestorage.googleapis.com/v0/b/gen-lang-client-0787280773.firebasestorage.app/o/leads%2Flead-agent-apk-1796847398338%2Faibhive-lead-agent.apk?alt=media&token=99758bea-e5e8-46b0-b889-670b559a1ca4",
-  "firebaseGzUrl": "https://firebasestorage.googleapis.com/v0/b/gen-lang-client-0787280773.firebasestorage.app/o/leads%2Flead-agent-apk-1796847398338%2Faibhive-lead-agent.apk.gz?alt=media&token=e7af8c06-1a8c-4809-be7e-d46c6ee3267d"
+  "downloadUrl": "https://firebasestorage.googleapis.com/v0/b/gen-lang-client-0787280773.firebasestorage.app/o/leads%2Flead-agent-apk-1796873068643%2Faibhive-lead-agent.apk?alt=media&token=a5416e78-2e3a-4b4c-b071-f250b4939115",
+  "fullApkUrl": "https://firebasestorage.googleapis.com/v0/b/gen-lang-client-0787280773.firebasestorage.app/o/leads%2Flead-agent-apk-1796873068643%2Faibhive-lead-agent.apk?alt=media&token=a5416e78-2e3a-4b4c-b071-f250b4939115",
+  "releaseNotes": "1.6.2 (versionCode 14) — Texts go out every 6-15 minutes (the spacing set on the server) up to the daily cap, instead of a random 5-15 a day spread over the whole day. Weekday first text 9 AM Pacific, weekends 11 AM, stop by 8 PM.",
+  "publishedAt": "2026-12-10T03:24:43.643Z",
+  "firebaseApkUrl": "https://firebasestorage.googleapis.com/v0/b/gen-lang-client-0787280773.firebasestorage.app/o/leads%2Flead-agent-apk-1796873068643%2Faibhive-lead-agent.apk?alt=media&token=a5416e78-2e3a-4b4c-b071-f250b4939115",
+  "firebaseGzUrl": "https://firebasestorage.googleapis.com/v0/b/gen-lang-client-0787280773.firebasestorage.app/o/leads%2Flead-agent-apk-1796873068643%2Faibhive-lead-agent.apk.gz?alt=media&token=e3316bcb-8576-4944-9a1f-21a1e5709b8c"
 }
