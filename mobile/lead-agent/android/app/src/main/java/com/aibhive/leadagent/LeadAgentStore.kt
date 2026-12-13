@@ -33,6 +33,17 @@ object LeadAgentStore {
     return prefs(context).getString("uid", BUILTIN_UID)?.ifBlank { BUILTIN_UID } ?: BUILTIN_UID
   }
 
+  /** Tracerfy skip-trace token. Empty until the user pastes one in the app. Never a built-in default. */
+  fun tracerfyKey(context: Context): String {
+    return prefs(context).getString("tracerfyKey", "")?.trim().orEmpty()
+  }
+
+  fun setTracerfyKey(context: Context, key: String) {
+    prefs(context).edit().putString("tracerfyKey", key.trim()).commit()
+  }
+
+  fun tracerfyBatchFile(context: Context) = File(storageContext(context).filesDir, "tracerfy-last-batch.json")
+
   fun businessId(context: Context): String {
     return prefs(context).getString("businessId", DEFAULT_BUSINESS)?.ifBlank { DEFAULT_BUSINESS } ?: DEFAULT_BUSINESS
   }
