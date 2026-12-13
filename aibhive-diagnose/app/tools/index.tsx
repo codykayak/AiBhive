@@ -1,4 +1,4 @@
-import { BookOpen, Calculator, Cable, Droplets, ScanSearch, Shield, Users, Wind } from 'lucide-react-native';
+import { BookOpen, Calculator, Cable, Droplets, Phone, ScanSearch, Shield, Users, Wind } from 'lucide-react-native';
 import { router, type Href } from 'expo-router';
 import { useMemo } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
@@ -92,6 +92,13 @@ const ALL_TOOLS: ToolEntry[] = [
     subtitle: 'LOTO, gas, chemical, bonding',
     icon: Shield,
     color: theme.colors.danger,
+  },
+  {
+    href: '/tools/skip-trace' as Href,
+    title: 'Skip trace',
+    subtitle: 'Tracerfy lookup, then call or text',
+    icon: Phone,
+    color: theme.colors.navy,
   },
 ];
 

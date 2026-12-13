@@ -245,6 +245,14 @@ export default function RootLayout() {
                     }}
                   />
                   <Stack.Screen
+                    name="tools/skip-trace"
+                    options={{
+                      title: 'Skip trace',
+                      headerStyle: { backgroundColor: theme.colors.elevated },
+                      headerTintColor: theme.colors.ink,
+                    }}
+                  />
+                  <Stack.Screen
                     name="tools/howto/[id]"
                     options={{
                       title: 'How-to',
