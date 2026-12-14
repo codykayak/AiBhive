@@ -34,16 +34,45 @@ export function normalizeLineType(raw) {
   return '';
 }
 
-/** Accepts ['+1…', …] or [{ phone, type }, …]. Returns unique [{ phone, key, type }] in input order. */
+function phoneMeta(item) {
+  if (!item || typeof item === 'string') {
+    return { carrier: '', rank: null, dnc: false, litigator: false, blocked: false, blockReason: '' };
+  }
+  const dnc = Boolean(item.dnc);
+  const litigator = Boolean(item.litigator || item.tcpa);
+  const blocked = Boolean(item.blocked || dnc || litigator);
+  let blockReason = String(item.blockReason || '');
+  if (blocked && !blockReason) {
+    if (dnc && litigator) blockReason = 'dnc_litigator';
+    else if (litigator) blockReason = 'litigator';
+    else blockReason = 'dnc';
+  }
+  const rank = item.rank == null || item.rank === '' ? null : Number(item.rank);
+  return {
+    carrier: String(item.carrier || ''),
+    rank: Number.isFinite(rank) ? rank : null,
+    dnc,
+    litigator,
+    blocked,
+    blockReason,
+  };
+}
+
+/** Accepts ['+1…', …] or [{ phone, type, dnc, litigator, carrier, rank }, …]. */
 export function normalizeNumberInputs(input) {
   const out = [];
   const seen = new Set();
   for (const item of Array.isArray(input) ? input : []) {
-    const raw = typeof item === 'string' ? item : item?.phone;
+    const raw = typeof item === 'string' ? item : item?.phone || item?.number;
     const key = phoneKey(raw);
     if (!key || seen.has(key)) continue;
     seen.add(key);
-    out.push({ phone: normalizePhone(key), key, type: normalizeLineType(typeof item === 'string' ? '' : item?.type) });
+    out.push({
+      phone: normalizePhone(key),
+      key,
+      type: normalizeLineType(typeof item === 'string' ? '' : item?.type),
+      ...phoneMeta(item),
+    });
   }
   return out;
 }
@@ -70,12 +99,21 @@ export function leadPhoneEntries(lead) {
   return list.map((e) => {
     const meta = info[e.key] || {};
     const primary = e.key === primaryKey;
+    const dnc = Boolean(meta.dnc);
+    const litigator = Boolean(meta.litigator || meta.tcpa);
+    const blocked = Boolean(meta.blocked || dnc || litigator);
     return {
       ...e,
       primary,
       type: normalizeLineType(meta.type),
       textedAt: meta.textedAt || null,
       texted: Boolean(meta.textedAt) || (primary && legacyPrimaryTexted(lead)),
+      carrier: meta.carrier || '',
+      rank: meta.rank ?? null,
+      dnc,
+      litigator,
+      blocked,
+      blockReason: meta.blockReason || (blocked ? (litigator ? 'litigator' : 'dnc') : ''),
     };
   });
 }
@@ -90,6 +128,8 @@ export function isPropertyStopped(lead) {
 }
 
 function entryTextable(entry) {
+  // DNC and TCPA litigator numbers are stored for display but never queued.
+  if (entry.blocked || entry.dnc || entry.litigator) return false;
   if (entry.primary) return true; // primary behaves as before, whatever its type
   return !entry.type || SMS_ELIGIBLE_TYPES.has(entry.type);
 }
@@ -165,26 +205,50 @@ export function buildPhoneFields(existing, { phone, numbers } = {}) {
   const legacyAt = () => (timestampMs(base.lastContactAt) ? new Date(timestampMs(base.lastContactAt)).toISOString() : new Date().toISOString());
   const order = [];
   const info = {};
-  const add = (key, phoneStr, type, textedAt) => {
+  const add = (key, phoneStr, type, textedAt, extra) => {
     if (order.some((o) => o.key === key)) return;
     order.push({ key, phone: phoneStr });
-    info[key] = { ...(type ? { type } : {}), ...(textedAt ? { textedAt } : {}) };
+    const prev = (base.phoneInfo && base.phoneInfo[key]) || {};
+    const meta = extra || {};
+    const dnc = Boolean(meta.dnc || prev.dnc);
+    const litigator = Boolean(meta.litigator || meta.tcpa || prev.litigator || prev.tcpa);
+    const blocked = Boolean(meta.blocked || prev.blocked || dnc || litigator);
+    const carrier = meta.carrier || prev.carrier || '';
+    const rank = meta.rank ?? prev.rank ?? null;
+    const blockReason = meta.blockReason || prev.blockReason || (blocked ? (dnc && litigator ? 'dnc_litigator' : litigator ? 'litigator' : 'dnc') : '');
+    info[key] = {
+      ...(type || prev.type ? { type: type || prev.type } : {}),
+      ...(textedAt ? { textedAt } : {}),
+      ...(carrier ? { carrier } : {}),
+      ...(rank != null && rank !== '' ? { rank } : {}),
+      ...(dnc ? { dnc: true } : {}),
+      ...(litigator ? { litigator: true } : {}),
+      ...(blocked ? { blocked: true, blockReason } : {}),
+    };
   };
   const primaryKey = phoneKey(phone) || phoneKey(base.phone) || incoming[0]?.key || '';
   const primary = incoming.find((n) => n.key === primaryKey) || current.find((n) => n.key === primaryKey);
   if (primaryKey) {
     const cur = current.find((c) => c.key === primaryKey);
-    add(primaryKey, normalizePhone(primaryKey), primary?.type || cur?.type || '', cur?.textedAt || (cur?.texted ? legacyAt() : ''));
+    add(primaryKey, normalizePhone(primaryKey), primary?.type || cur?.type || '', cur?.textedAt || (cur?.texted ? legacyAt() : ''), primary || cur);
   }
-  for (const c of current) add(c.key, c.phone, c.type, c.textedAt || (c.texted ? legacyAt() : ''));
+  for (const c of current) add(c.key, c.phone, c.type, c.textedAt || (c.texted ? legacyAt() : ''), c);
   const typed = incoming.filter((n) => n.key !== primaryKey);
   for (const n of typed) {
     const had = info[n.key];
     if (had) {
       if (n.type && !had.type) had.type = n.type;
+      if (n.carrier && !had.carrier) had.carrier = n.carrier;
+      if (n.rank != null && had.rank == null) had.rank = n.rank;
+      if (n.dnc) had.dnc = true;
+      if (n.litigator) had.litigator = true;
+      if (n.blocked || n.dnc || n.litigator) {
+        had.blocked = true;
+        had.blockReason = n.blockReason || had.blockReason || (n.dnc && n.litigator ? 'dnc_litigator' : n.litigator ? 'litigator' : 'dnc');
+      }
       continue;
     }
-    add(n.key, n.phone, n.type, '');
+    add(n.key, n.phone, n.type, '', n);
   }
   const phones = order.map((o) => o.phone);
   const merged = { ...base, phone: phones[0] || base.phone || '', phones, phoneInfo: info };

@@ -56,6 +56,7 @@ import {
   recordInboundReturnCall,
   resolveGrokVoiceLine,
 } from './inboundVoice.js';
+import { registerSkipTraceRoutes } from './skipTraceRoutes.js';
 
 const COL = 'lead_agent_workspaces';
 
@@ -123,6 +124,7 @@ async function canSendSms(business) {
 
 export function registerLeadAgentRoutes(app, db) {
   const auth = (req, res, opts) => requireAuth(req, res, db, opts);
+  registerSkipTraceRoutes(app, db);
 
   /** Google sign-in for mobile app (redirects back with ?idToken=) */
   app.get('/api/lead-agent/auth/mobile', (req, res) => {
