@@ -94,6 +94,62 @@ jobs:
           flags: >-
             --update-env-vars=JOBS_NOTIFY_EMAIL=codykayak@gmail.com,EMAIL_USER=${{ secrets.EMAIL_USER }},EMAIL_PASS=${{ secrets.EMAIL_PASS }},RESEND_API_KEY=${{ secrets.RESEND_API_KEY }},LEAD_AGENT_IOS_TESTFLIGHT_URL=${{ secrets.LEAD_AGENT_IOS_TESTFLIGHT_URL }}
 
+      # Only when the Actions secret exists. An empty value must not be sent:
+      # --update-env-vars would replace the Cloud Run key with a blank.
+      # The key is read from the env and never printed.
+      - name: Tracerfy secret present
+        id: tracerfy
+        env:
+          TRACERFY_API_KEY: ${{ secrets.TRACERFY_API_KEY }}
+        run: |
+          if [ -n "${TRACERFY_API_KEY}" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            echo "TRACERFY_API_KEY is not set in GitHub Actions secrets. Leaving Cloud Run Tracerfy settings unchanged."
+          fi
+
+      - name: Set up gcloud
+        if: steps.tracerfy.outputs.present == 'true' && env.GCP_WORKLOAD_IDENTITY_PROVIDER != '' && env.GCP_SERVICE_ACCOUNT != '' && env.CLOUD_RUN_SERVICE != ''
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Pass Tracerfy key to Cloud Run
+        if: steps.tracerfy.outputs.present == 'true' && env.GCP_WORKLOAD_IDENTITY_PROVIDER != '' && env.GCP_SERVICE_ACCOUNT != '' && env.CLOUD_RUN_SERVICE != ''
+        env:
+          TRACERFY_API_KEY: ${{ secrets.TRACERFY_API_KEY }}
+        run: |
+          set -euo pipefail
+          python3 - << 'PY'
+          import os, subprocess, sys
+          key = os.environ.get("TRACERFY_API_KEY", "")
+          if not key:
+              print("TRACERFY_API_KEY is empty. Leaving Cloud Run Tracerfy settings unchanged.")
+              sys.exit(0)
+          service = os.environ.get("CLOUD_RUN_SERVICE", "")
+          region = os.environ.get("CLOUD_RUN_REGION") or "us-west1"
+          if not service:
+              print("CLOUD_RUN_SERVICE is not set. Skipping Tracerfy env update.")
+              sys.exit(0)
+          delim = None
+          for candidate in ("|", "@", "#", "~", "\x1f"):
+              if candidate not in key:
+                  delim = candidate
+                  break
+          if delim is None:
+              sys.exit("Refusing to pass TRACERFY_API_KEY: it contains every safe delimiter.")
+          spec = f"^{delim}^TRACERFY_API_KEY={key}{delim}TRACERFY_ENABLED=true"
+          subprocess.run(
+              [
+                  "gcloud", "run", "services", "update", service,
+                  "--region", region,
+                  f"--update-env-vars={spec}",
+                  "--quiet",
+              ],
+              check=True,
+          )
+          print("Cloud Run Tracerfy settings updated (TRACERFY_ENABLED=true). The key was not printed.")
+          PY
+
       - name: Skip notice
         if: ${{ env.GCP_WORKLOAD_IDENTITY_PROVIDER == '' || env.GCP_SERVICE_ACCOUNT == '' || env.CLOUD_RUN_SERVICE == '' }}
         env:
