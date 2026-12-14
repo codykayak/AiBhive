@@ -102,6 +102,29 @@ test('buildPhoneFields keeps texted state, orders primary first, flags pending',
   assert.equal(landlineOnly.hasPendingPhones, false);
 });
 
+test('dnc and litigator numbers are stored and never queued, including a blocked primary', () => {
+  const f = buildPhoneFields({}, {
+    numbers: [
+      { phone: '5415550100', type: 'Mobile', dnc: false, litigator: false, carrier: 'T-MOBILE', rank: 1 },
+      { phone: '5415550101', type: 'Landline', dnc: true, carrier: 'US CELLULAR', rank: 2 },
+      { phone: '5415550102', type: 'voip', tcpa: true, carrier: 'VONAGE', rank: 3 },
+    ],
+  });
+  assert.equal(f.phoneInfo['5415550101'].blocked, true);
+  assert.equal(f.phoneInfo['5415550101'].dnc, true);
+  assert.equal(f.phoneInfo['5415550102'].blocked, true);
+  assert.equal(f.phoneInfo['5415550102'].litigator, true);
+  assert.equal(f.hasPendingPhones, true);
+  const pending = pendingEntries({ ...f, status: 'new', id: 't' }).map((e) => e.phone);
+  assert.deepEqual(pending, ['+15415550100']);
+  const blockedPrimary = buildPhoneFields({}, {
+    phone: '5415550199',
+    numbers: [{ phone: '5415550199', type: 'wireless', dnc: true }],
+  });
+  assert.equal(blockedPrimary.hasPendingPhones, false);
+  assert.equal(pickNextPhoneTarget([{ id: 'p', status: 'new', ...blockedPrimary }]), null);
+});
+
 test('sentPatch marks the number and clears pending when none remain', () => {
   const l = lead({ phones: ['+15415550001', '+15415550002'], phoneInfo: { 5415550001: { type: 'wireless' }, 5415550002: { type: 'wireless' } } });
   const p1 = sentPatch(l, '+15415550001', '2026-12-09T18:00:00Z');
