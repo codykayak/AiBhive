@@ -94,61 +94,79 @@ jobs:
           flags: >-
             --update-env-vars=JOBS_NOTIFY_EMAIL=codykayak@gmail.com,EMAIL_USER=${{ secrets.EMAIL_USER }},EMAIL_PASS=${{ secrets.EMAIL_PASS }},RESEND_API_KEY=${{ secrets.RESEND_API_KEY }},LEAD_AGENT_IOS_TESTFLIGHT_URL=${{ secrets.LEAD_AGENT_IOS_TESTFLIGHT_URL }}
 
-      # Only when the Actions secret exists. An empty value must not be sent:
-      # --update-env-vars would replace the Cloud Run key with a blank.
-      # The key is read from the env and never printed.
-      - name: Tracerfy secret present
-        id: tracerfy
-        env:
-          TRACERFY_API_KEY: ${{ secrets.TRACERFY_API_KEY }}
-        run: |
-          if [ -n "${TRACERFY_API_KEY}" ]; then
-            echo "present=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "present=false" >> "$GITHUB_OUTPUT"
-            echo "TRACERFY_API_KEY is not set in GitHub Actions secrets. Leaving Cloud Run Tracerfy settings unchanged."
-          fi
-
+      # Tracerfy lives in Secret Manager, same idea as the other Cloud Run keys:
+      # the server only reads process.env.TRACERFY_API_KEY. This step mounts the
+      # secret as that env var. If the secret is not created yet, skip — do not
+      # fail the deploy, and do not print a secret value.
       - name: Set up gcloud
-        if: steps.tracerfy.outputs.present == 'true' && env.GCP_WORKLOAD_IDENTITY_PROVIDER != '' && env.GCP_SERVICE_ACCOUNT != '' && env.CLOUD_RUN_SERVICE != ''
+        if: env.GCP_WORKLOAD_IDENTITY_PROVIDER != '' && env.GCP_SERVICE_ACCOUNT != '' && env.CLOUD_RUN_SERVICE != ''
         uses: google-github-actions/setup-gcloud@v2
 
-      - name: Pass Tracerfy key to Cloud Run
-        if: steps.tracerfy.outputs.present == 'true' && env.GCP_WORKLOAD_IDENTITY_PROVIDER != '' && env.GCP_SERVICE_ACCOUNT != '' && env.CLOUD_RUN_SERVICE != ''
+      - name: Mount Tracerfy key from Secret Manager
+        if: env.GCP_WORKLOAD_IDENTITY_PROVIDER != '' && env.GCP_SERVICE_ACCOUNT != '' && env.CLOUD_RUN_SERVICE != ''
         env:
-          TRACERFY_API_KEY: ${{ secrets.TRACERFY_API_KEY }}
+          GCP_PROJECT: project-c223f844-6371-4c3f-a0c
         run: |
           set -euo pipefail
-          python3 - << 'PY'
-          import os, subprocess, sys
-          key = os.environ.get("TRACERFY_API_KEY", "")
-          if not key:
-              print("TRACERFY_API_KEY is empty. Leaving Cloud Run Tracerfy settings unchanged.")
-              sys.exit(0)
-          service = os.environ.get("CLOUD_RUN_SERVICE", "")
-          region = os.environ.get("CLOUD_RUN_REGION") or "us-west1"
-          if not service:
-              print("CLOUD_RUN_SERVICE is not set. Skipping Tracerfy env update.")
-              sys.exit(0)
-          delim = None
-          for candidate in ("|", "@", "#", "~", "\x1f"):
-              if candidate not in key:
-                  delim = candidate
-                  break
-          if delim is None:
-              sys.exit("Refusing to pass TRACERFY_API_KEY: it contains every safe delimiter.")
-          spec = f"^{delim}^TRACERFY_API_KEY={key}{delim}TRACERFY_ENABLED=true"
-          subprocess.run(
-              [
-                  "gcloud", "run", "services", "update", service,
-                  "--region", region,
-                  f"--update-env-vars={spec}",
-                  "--quiet",
-              ],
-              check=True,
-          )
-          print("Cloud Run Tracerfy settings updated (TRACERFY_ENABLED=true). The key was not printed.")
-          PY
+          PROJECT="${GCP_PROJECT}"
+          SERVICE="${CLOUD_RUN_SERVICE}"
+          REGION="${CLOUD_RUN_REGION:-us-west1}"
+          SECRET="TRACERFY_API_KEY"
+          describe_out="$(gcloud secrets describe "${SECRET}" --project "${PROJECT}" 2>&1)" || describe_code=$?
+          describe_code="${describe_code:-0}"
+          if [ "${describe_code}" -ne 0 ]; then
+            if printf '%s' "${describe_out}" | grep -Eqi 'NOT_FOUND|not found|NOT_FOUND:'; then
+              echo "Secret Manager secret ${SECRET} does not exist yet in ${PROJECT}. Skipping the Cloud Run mount. Create the secret, then re-run Auto-deploy."
+              exit 0
+            fi
+            echo "Could not read Secret Manager secret ${SECRET}. Skipping the mount so this deploy can finish."
+            echo "Create ${SECRET} and grant the Cloud Run runtime service account roles/secretmanager.secretAccessor, then re-run Auto-deploy."
+            exit 0
+          fi
+          RUNTIME_SA="$(gcloud run services describe "${SERVICE}" --region "${REGION}" --project "${PROJECT}" --format='value(spec.template.spec.serviceAccountName)')"
+          if [ -z "${RUNTIME_SA}" ]; then
+            PROJECT_NUMBER="$(gcloud projects describe "${PROJECT}" --format='value(projectNumber)')"
+            RUNTIME_SA="${PROJECT_NUMBER}-compute@developer.gserviceaccount.com"
+          fi
+          echo "Runtime service account: ${RUNTIME_SA}"
+          if ! gcloud secrets add-iam-policy-binding "${SECRET}" \
+              --project "${PROJECT}" \
+              --member="serviceAccount:${RUNTIME_SA}" \
+              --role="roles/secretmanager.secretAccessor" \
+              --quiet; then
+            echo "Could not grant roles/secretmanager.secretAccessor. Grant it on secret ${SECRET} to ${RUNTIME_SA}, then re-run Auto-deploy."
+          fi
+          # A previous deploy may have set TRACERFY_API_KEY as a plain env var.
+          # Cloud Run will not mount a secret over that name until the plain var is removed.
+          # This classification prints only "plain", "secret", or "absent" — never the value.
+          kind="$(gcloud run services describe "${SERVICE}" --region "${REGION}" --project "${PROJECT}" --format=json | python3 -c '
+          import json, sys
+          data = json.load(sys.stdin)
+          envs = data["spec"]["template"]["spec"]["containers"][0].get("env") or []
+          for item in envs:
+              if item.get("name") != "TRACERFY_API_KEY":
+                  continue
+              ref = (item.get("valueFrom") or {}).get("secretKeyRef")
+              print("secret" if ref else "plain")
+              break
+          else:
+              print("absent")
+          ')"
+          if [ "${kind}" = "plain" ]; then
+            echo "Removing the plain TRACERFY_API_KEY env var so Secret Manager can replace it. Value not printed."
+            gcloud run services update "${SERVICE}" \
+              --project "${PROJECT}" \
+              --region "${REGION}" \
+              --remove-env-vars "${SECRET}" \
+              --quiet
+          fi
+          gcloud run services update "${SERVICE}" \
+            --project "${PROJECT}" \
+            --region "${REGION}" \
+            --update-secrets "${SECRET}=${SECRET}:latest" \
+            --update-env-vars "TRACERFY_ENABLED=true" \
+            --quiet
+          echo "Mounted ${SECRET} from Secret Manager and set TRACERFY_ENABLED=true."
 
       - name: Skip notice
         if: ${{ env.GCP_WORKLOAD_IDENTITY_PROVIDER == '' || env.GCP_SERVICE_ACCOUNT == '' || env.CLOUD_RUN_SERVICE == '' }}
