@@ -5,7 +5,9 @@ import { resolveLeadAgentUser } from './deviceAuth.js';
 import { verifyHiveAuth } from '../hiveAuth.js';
 import { invalidateBusiness, loadCachedBusiness } from './readCache.js';
 import { resolveWorkspaceContext, roleMeets } from './workspaceAccess.js';
+import { fetchQueueHits, fetchQueuePending } from './tracerfyClient.js';
 import {
+  applyQueueHits,
   applySpend,
   executeSkipTrace,
   publicSkipTraceStatus,
@@ -23,6 +25,10 @@ function leadsCol(db, uid, businessId) {
 
 function spendRef(db, uid, businessId) {
   return db.collection('lead_agent_workspaces').doc(uid).collection('businesses').doc(businessId).collection('skipTrace').doc('totals');
+}
+
+function queueRef(db, uid, businessId, queueId) {
+  return db.collection('lead_agent_workspaces').doc(uid).collection('businesses').doc(businessId).collection('skipTraceQueues').doc(String(queueId));
 }
 
 let mapApp;
@@ -100,6 +106,9 @@ function publicResult(row) {
     emails: row.emails || row.patch?.skipTrace?.emails || [],
     relatives: row.relatives || row.patch?.skipTrace?.relatives || [],
     error: row.error || null,
+    pending: Boolean(row.pending),
+    queueId: row.queueId || null,
+    traceType: row.traceType || null,
   };
 }
 
@@ -138,6 +147,58 @@ export function registerSkipTraceRoutes(app, db, { fetchImpl } = {}) {
     return res.json(body);
   });
 
+  app.get('/api/lead-agent/businesses/:businessId/skip-trace/queues/:queueId', async (req, res) => {
+    const user = await requireUser(req, res, db, 'editor');
+    if (!user) return;
+    const cfg = tracerfyConfig();
+    if (!cfg.configured) return res.status(503).json({ error: 'skip tracing not configured' });
+    if (!cfg.enabledFlag) return res.status(403).json({ error: 'Skip tracing is turned off until TRACERFY_ENABLED is set to true.' });
+    const snap = await queueRef(db, user.workspaceUid, req.params.businessId, req.params.queueId).get();
+    if (!snap.exists) return res.status(404).json({ error: 'Skip trace job not found' });
+    const job = snap.data() || {};
+    if (job.completed) {
+      return res.json({ ok: true, pending: false, queueId: Number(req.params.queueId), results: job.results || [], creditsDeducted: 0 });
+    }
+    try {
+      const stillPending = await fetchQueuePending(req.params.queueId, { apiKey: cfg.key, fetchImpl: fetchFn });
+      if (stillPending) return res.json({ ok: true, pending: true, queueId: Number(req.params.queueId), results: [] });
+      const hits = await fetchQueueHits(req.params.queueId, { apiKey: cfg.key, fetchImpl: fetchFn });
+      const applied = applyQueueHits(job.rows || [], hits, Number(job.creditsPerLead || 1));
+      for (const row of applied) {
+        if (!row.patch) continue;
+        await leadsCol(db, user.workspaceUid, req.params.businessId).doc(row.id).set(
+          { ...row.patch, updatedAt: FieldValue.serverTimestamp() },
+          { merge: true },
+        );
+      }
+      const credits = applied.reduce((sum, row) => sum + Number(row.creditsDeducted || 0), 0);
+      const business = await loadCachedBusiness(db, user.workspaceUid, req.params.businessId);
+      const day = todayKey(business);
+      const spend = await readSpend(db, user.workspaceUid, req.params.businessId);
+      let totals = spend;
+      if (credits > 0) {
+        totals = applySpend(spend, { dayKey: day, credits, usd: roundUsd(credits * USD_PER_CREDIT) });
+        await spendRef(db, user.workspaceUid, req.params.businessId).set({ ...totals, updatedAt: FieldValue.serverTimestamp() }, { merge: true });
+      }
+      const results = applied.map(publicResult);
+      await queueRef(db, user.workspaceUid, req.params.businessId, req.params.queueId).set({
+        completed: true,
+        results,
+        updatedAt: new Date().toISOString(),
+      }, { merge: true });
+      invalidateBusiness(user.workspaceUid, req.params.businessId);
+      return res.json({
+        ok: true,
+        pending: false,
+        queueId: Number(req.params.queueId),
+        creditsDeducted: credits,
+        results,
+      });
+    } catch (err) {
+      return res.status(502).json({ error: err.message || 'Skip trace job could not be read' });
+    }
+  });
+
   app.post('/api/lead-agent/businesses/:businessId/leads/skip-trace', async (req, res) => {
     const user = await requireUser(req, res, db, 'editor');
     if (!user) return;
@@ -166,8 +227,6 @@ async function runForIds(req, res, db, user, ids, fetchFn) {
   }
   const { businessId } = req.params;
   const uid = user.workspaceUid;
-  const mode = req.body?.mode === 'enhanced' ? 'enhanced' : 'instant';
-  const findOwner = req.body?.findOwner !== false && req.body?.find_owner !== false;
   const force = Boolean(req.body?.force);
   const seeds = req.body?.leads && typeof req.body.leads === 'object' ? req.body.leads : {};
   const singleSeed = ids.length === 1 ? req.body?.lead : null;
@@ -189,8 +248,6 @@ async function runForIds(req, res, db, user, ids, fetchFn) {
   const day = todayKey(business);
   const spend = await readSpend(db, uid, businessId);
   const outcome = await executeSkipTrace(leads, {
-    mode,
-    findOwner,
     force,
     fetchImpl: fetchFn,
     spend,
@@ -204,6 +261,26 @@ async function runForIds(req, res, db, user, ids, fetchFn) {
       { merge: true },
     );
   }
+  for (const queue of outcome.queues || []) {
+    if (!queue.pending) continue;
+    const rows = outcome.results
+      .filter((row) => row.pending && row.queueId === queue.id)
+      .map((row) => ({
+        id: row.id,
+        address: row.address,
+        city: row.city,
+        state: row.state,
+        traceType: row.traceType,
+      }));
+    await queueRef(db, uid, businessId, queue.id).set({
+      queueId: queue.id,
+      traceType: queue.traceType,
+      creditsPerLead: queue.creditsPerLead,
+      rows,
+      completed: false,
+      createdAt: new Date().toISOString(),
+    });
+  }
   const credits = Number(outcome.creditsDeducted || 0);
   const usd = roundUsd(outcome.actualUsd ?? credits * USD_PER_CREDIT);
   let totals = spend;
@@ -216,8 +293,9 @@ async function runForIds(req, res, db, user, ids, fetchFn) {
   const results = [...missing.map(publicResult), ...outcome.results.map(publicResult)];
   const body = {
     ok: Boolean(outcome.ok),
-    mode,
-    findOwner,
+    pending: Boolean(outcome.pending),
+    queues: outcome.queues || [],
+    product: 'normal',
     creditsDeducted: credits,
     creditsTotal: Number(totals.creditsTotal || 0),
     spentTodayUsd: roundUsd(Number(totals.spendByDay?.[day]?.usd || 0)),

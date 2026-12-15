@@ -79,29 +79,43 @@ function paramsOf(pattern, path) {
 
 function hitBody() {
   return {
-    hit: true,
-    credits_deducted: 5,
-    persons: [{
-      first_name: 'Jane',
-      last_name: 'Doe',
-      deceased: false,
-      litigator: false,
+    address: '1 Main St',
+    city: 'Eugene',
+    state: 'OR',
+    first_name: 'Jane',
+    last_name: 'Doe',
+    email_1: 'jane.doe@example.com',
+    full_dataset: {
       phones: [
         { number: '5415550100', type: 'Mobile', dnc: false, tcpa: false, carrier: 'T-MOBILE', rank: 1 },
         { number: '5415550101', type: 'Landline', dnc: true, tcpa: false, carrier: 'US CELLULAR', rank: 2 },
         { number: '5415550102', type: 'VoIP', dnc: false, tcpa: true, carrier: 'VONAGE', rank: 3 },
       ],
-      emails: [{ email: 'jane.doe@example.com', rank: 1 }],
-    }],
+    },
   };
 }
 
 function mockFetch() {
   const calls = [];
-  const fn = async (url, init) => {
-    if (String(url).includes('api.tracerfy.com')) throw new Error('live api.tracerfy.com call');
-    calls.push({ url, init, body: JSON.parse(init.body) });
-    return { ok: true, status: 200, async text() { return JSON.stringify(hitBody()); } };
+  const fn = async (url, init = {}) => {
+    if (String(url).includes('api.tracerfy.com') || String(url).includes('/trace/lookup')) {
+      throw new Error(`instant lookup must not be called: ${url}`);
+    }
+    const fields = {};
+    if (init.body && typeof init.body.entries === 'function') {
+      for (const [key, value] of init.body.entries()) fields[key] = String(value);
+    }
+    calls.push({ url, init, fields });
+    if (String(url).endsWith('/v1/api/trace/')) {
+      return { ok: true, status: 200, async text() { return JSON.stringify({ queue_id: 7, credits_per_lead: 1, trace_type: 'normal', status: 'pending' }); } };
+    }
+    if (String(url).endsWith('/v1/api/queues/')) {
+      return { ok: true, status: 200, async text() { return JSON.stringify([{ id: 7, pending: false }]); } };
+    }
+    if (String(url).includes('/v1/api/queue/')) {
+      return { ok: true, status: 200, async text() { return JSON.stringify([hitBody()]); } };
+    }
+    throw new Error(`unexpected ${url}`);
   };
   fn.calls = calls;
   return fn;
@@ -158,12 +172,13 @@ test('routes reject missing auth, stay off until enabled, and never echo the key
         body: { mode: 'instant', findOwner: true, lead },
       });
       assert.equal(traced.status, 200, JSON.stringify(traced.json));
-      assert.equal(traced.json.creditsDeducted, 5);
-      assert.equal(traced.json.creditsTotal, 5);
-      assert.equal(traced.json.spentTodayUsd, 0.1);
+      assert.equal(traced.json.creditsDeducted, 1);
+      assert.equal(traced.json.creditsTotal, 1);
+      assert.equal(traced.json.spentTodayUsd, 0.02);
       assert.equal(traced.json.result.phones.filter((p) => p.blocked).length, 2);
       assert.equal(JSON.stringify(traced.json).includes(KEY), false);
-      assert.equal(fetchImpl.calls[0].url, 'https://tracerfy.com/v1/api/trace/lookup/');
+      assert.equal(fetchImpl.calls[0].url, 'https://tracerfy.com/v1/api/trace/');
+      assert.equal(fetchImpl.calls[0].fields.trace_type, 'normal');
       assert.equal(fetchImpl.calls[0].init.headers.Authorization, `Bearer ${KEY}`);
 
       const again = await app.request('POST', '/api/lead-agent/businesses/macrorei/leads/skip-trace', {
@@ -172,7 +187,8 @@ test('routes reject missing auth, stay off until enabled, and never echo the key
       });
       assert.equal(again.status, 200);
       assert.equal(again.json.results[0].skipped, 'already_traced');
-      assert.equal(fetchImpl.calls.length, 1);
+      assert.equal(fetchImpl.calls.length, 3);
+      assert.equal(traced.json.product, 'normal');
 
       delete process.env.TRACERFY_API_KEY;
       const gone = await app.request('POST', '/api/lead-agent/businesses/macrorei/leads/lead-2/skip-trace', {
@@ -181,7 +197,7 @@ test('routes reject missing auth, stay off until enabled, and never echo the key
       });
       assert.equal(gone.status, 503);
       assert.equal(gone.json.error, 'skip tracing not configured');
-      assert.equal(fetchImpl.calls.length, 1);
+      assert.equal(fetchImpl.calls.length, 3);
     } finally {
       globalThis.fetch = original;
     }

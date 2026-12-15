@@ -1,20 +1,23 @@
 /**
- * Tracerfy synchronous skip-trace client.
- * Auth (docs): Authorization: Bearer <token>
- * Instant:  POST https://tracerfy.com/v1/api/trace/lookup/          (5 credits/hit, misses free, max 15)
- * Enhanced: POST https://tracerfy.com/v1/api/trace/enhanced/lookup/  (15 credits/hit, misses free, relatives)
- * Callers must pass fetchImpl in tests. This module never logs the API key.
+ * Tracerfy batch skip-trace client.
+ * Auth: Authorization: Bearer <token>
+ * Normal and advanced: POST https://tracerfy.com/v1/api/trace/ (multipart), then poll
+ * GET /v1/api/queues/ and GET /v1/api/queue/{id}.
+ * Instant lookup is disabled. Callers must pass fetchImpl in tests. Never log the API key.
  */
 
 export const TRACERFY_ORIGIN = 'https://tracerfy.com';
 export const INSTANT_PATH = '/v1/api/trace/lookup/';
 export const ENHANCED_PATH = '/v1/api/trace/enhanced/lookup/';
+export const BATCH_TRACE_PATH = '/v1/api/trace/';
 export const MAX_LOOKUP_BATCH = 15;
+export const NORMAL_CREDITS = 1;
+export const ADVANCED_CREDITS = 2;
 
 const BLOCKED_MESSAGE = 'skip tracing not configured';
 
-export function tracerfyUrl(mode) {
-  return `${TRACERFY_ORIGIN}${mode === 'enhanced' ? ENHANCED_PATH : INSTANT_PATH}`;
+export function tracerfyUrl() {
+  return `${TRACERFY_ORIGIN}${BATCH_TRACE_PATH}`;
 }
 
 export function redactSecrets(value, secret) {
@@ -45,8 +48,20 @@ async function readJson(res) {
   }
 }
 
-/** One HTTP call. `records` is 1–15 address objects. Returns { results, creditsDeducted }. */
-export async function traceLookup(records, { mode = 'instant', apiKey, fetchImpl } = {}) {
+/** Instant lookup is intentionally unavailable. Callers use runBatchTrace. */
+export async function traceLookup() {
+  const err = new Error('Instant lookup is disabled. Skip tracing uses the normal or advanced batch trace.');
+  err.status = 410;
+  err.code = 'INSTANT_DISABLED';
+  throw err;
+}
+
+function authHeaders(apiKey) {
+  return { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' };
+}
+
+/** Normal (1 credit) and advanced (2 credits) batch trace. Multipart, trailing slash. */
+export async function submitTraceBatch(rows, traceType, { apiKey, fetchImpl } = {}) {
   const key = String(apiKey || '').trim();
   if (!key) {
     const err = new Error(BLOCKED_MESSAGE);
@@ -54,34 +69,31 @@ export async function traceLookup(records, { mode = 'instant', apiKey, fetchImpl
     err.code = 'NOT_CONFIGURED';
     throw err;
   }
-  if (!Array.isArray(records) || records.length === 0) {
-    const err = new Error('No addresses to trace');
-    err.status = 400;
-    throw err;
-  }
-  if (records.length > MAX_LOOKUP_BATCH) {
-    const err = new Error(`Tracerfy accepts at most ${MAX_LOOKUP_BATCH} addresses per call`);
-    err.status = 400;
-    throw err;
-  }
-  const fetchFn = fetchImpl;
-  if (typeof fetchFn !== 'function') {
-    const err = new Error('skip tracing not configured');
+  if (typeof fetchImpl !== 'function') {
+    const err = new Error(BLOCKED_MESSAGE);
     err.status = 503;
     throw err;
   }
-  const url = tracerfyUrl(mode);
+  const type = traceType === 'advanced' ? 'advanced' : 'normal';
+  const form = new FormData();
+  form.append('json_data', JSON.stringify(rows));
+  form.append('address_column', 'address');
+  form.append('city_column', 'city');
+  form.append('state_column', 'state');
+  form.append('zip_column', 'zip');
+  form.append('mail_address_column', 'mail_address');
+  form.append('mail_city_column', 'mail_city');
+  form.append('mail_state_column', 'mail_state');
+  form.append('mailing_zip_column', 'mailing_zip');
+  if (type === 'normal') {
+    form.append('first_name_column', 'first_name');
+    form.append('last_name_column', 'last_name');
+  }
+  form.append('trace_type', type);
+  const url = `${TRACERFY_ORIGIN}${BATCH_TRACE_PATH}`;
   let res;
   try {
-    res = await fetchFn(url, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${key}`,
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify(records.length === 1 ? records[0] : records),
-    });
+    res = await fetchImpl(url, { method: 'POST', headers: authHeaders(key), body: form });
   } catch (e) {
     const err = new Error(safeMessage(e, key));
     err.status = 502;
@@ -93,24 +105,63 @@ export async function traceLookup(records, { mode = 'instant', apiKey, fetchImpl
     const detail = json?.error || json?.detail || `Skip tracing failed (HTTP ${res.status})`;
     const err = new Error(typeof detail === 'string' ? redactSecrets(detail, key) : 'Skip tracing failed');
     err.status = res.status;
-    err.code = res.status === 402 ? 'NO_CREDITS' : res.status === 429 ? 'RATE_LIMIT' : 'TRACERFY';
+    err.code = res.status === 402 ? 'NO_CREDITS' : 'TRACERFY';
     throw err;
   }
-  return normalizeTraceResponse(json);
+  const queueId = Number(json?.queue_id || 0);
+  if (!queueId) {
+    const err = new Error('Skip tracing did not return a queue id');
+    err.status = 502;
+    throw err;
+  }
+  return {
+    queueId,
+    traceType: type,
+    creditsPerLead: Number(json?.credits_per_lead || (type === 'advanced' ? ADVANCED_CREDITS : NORMAL_CREDITS)),
+    estimatedWaitSeconds: Number(json?.estimated_wait_seconds || 0),
+  };
 }
 
-export function normalizeTraceResponse(json) {
-  if (Array.isArray(json)) {
-    const credits = json.reduce((sum, row) => sum + Number(row?.credits_deducted || 0), 0);
-    return { results: json, creditsDeducted: credits };
+export async function fetchQueueHits(queueId, { apiKey, fetchImpl } = {}) {
+  const url = `${TRACERFY_ORIGIN}/v1/api/queue/${queueId}`;
+  const res = await fetchImpl(url, { headers: authHeaders(apiKey) });
+  const json = await readJson(res);
+  if (!res.ok) {
+    const err = new Error(json?.error || `Queue read failed (HTTP ${res.status})`);
+    err.status = res.status;
+    throw err;
   }
-  if (json && Array.isArray(json.results)) {
-    const itemSum = json.results.reduce((sum, row) => sum + Number(row?.credits_deducted || 0), 0);
-    const aggregate = Number(json.credits_deducted);
-    return {
-      results: json.results,
-      creditsDeducted: Number.isFinite(aggregate) ? aggregate : itemSum,
-    };
+  return Array.isArray(json) ? json : [];
+}
+
+export async function fetchQueuePending(queueId, { apiKey, fetchImpl } = {}) {
+  const url = `${TRACERFY_ORIGIN}/v1/api/queues/`;
+  const res = await fetchImpl(url, { headers: authHeaders(apiKey) });
+  const json = await readJson(res);
+  if (!res.ok) return true;
+  const rows = Array.isArray(json) ? json : [];
+  const row = rows.find((item) => Number(item?.id) === Number(queueId));
+  if (!row) return true;
+  return Boolean(row.pending);
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/** Submit a batch and poll until the queue is not pending, or until timeout. */
+export async function runBatchTrace(rows, traceType, options = {}) {
+  const created = await submitTraceBatch(rows, traceType, options);
+  const timeoutMs = Number.isFinite(options.timeoutMs) ? options.timeoutMs : 90_000;
+  const intervalMs = Number.isFinite(options.intervalMs) ? options.intervalMs : 2_000;
+  const wait = options.sleep || sleep;
+  const started = Date.now();
+  while (true) {
+    const pending = await fetchQueuePending(created.queueId, options);
+    if (!pending) {
+      const hits = await fetchQueueHits(created.queueId, options);
+      return { ...created, pending: false, hits };
+    }
+    if (Date.now() - started >= timeoutMs) break;
+    await wait(intervalMs);
   }
-  return { results: [json || {}], creditsDeducted: Number(json?.credits_deducted || 0) };
+  return { ...created, pending: true, hits: [] };
 }
