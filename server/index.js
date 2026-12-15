@@ -817,6 +817,7 @@ app.get('/api/health', (_req, res) => {
     grok: Boolean(process.env.XAI_API_KEY || process.env.GROK_API_KEY),
     tracerfy: Boolean(String(process.env.TRACERFY_API_KEY || '').trim()),
     tracerfyEnabled: /^(1|true|yes|on)$/i.test(String(process.env.TRACERFY_ENABLED || '').trim()),
+    skipTraceProduct: 'normal',
     cartesia: Boolean(process.env.CARTESIA_API_KEY),
     stripe: Boolean(process.env.STRIPE_SECRET_KEY),
     googleCredentials: Boolean(process.env.GOOGLE_APPLICATION_CREDENTIALS),

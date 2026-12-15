@@ -1,14 +1,14 @@
 /**
  * Pure skip-trace planning and result mapping. No network and no Firestore.
- * Tracerfy is called only by tracerfyClient.traceLookup, and only when the
- * caller has already checked TRACERFY_ENABLED and TRACERFY_API_KEY.
+ * Normal and advanced batch traces are submitted by tracerfyClient.runBatchTrace.
+ * Instant lookup is not used.
  */
 import { buildPhoneFields, normalizeLineType, normalizeNumberInputs } from './phoneQueue.js';
 import { normalizePhone } from './smsProvider.js';
-import { MAX_LOOKUP_BATCH, traceLookup } from './tracerfyClient.js';
+import { runBatchTrace } from './tracerfyClient.js';
 
-export const INSTANT_USD_PER_HIT = 0.1;
-export const ENHANCED_USD_PER_HIT = 0.3;
+export const NORMAL_USD_PER_HIT = 0.02;
+export const ADVANCED_USD_PER_HIT = 0.04;
 export const USD_PER_CREDIT = 0.02;
 export const DEFAULT_DAILY_SPEND_CAP_USD = 10;
 
@@ -55,8 +55,8 @@ export function tracerfyConfig(env = process.env) {
     reason,
     dailySpendCapUsd,
     usdPerCredit: USD_PER_CREDIT,
-    instantUsdPerHit: INSTANT_USD_PER_HIT,
-    enhancedUsdPerHit: ENHANCED_USD_PER_HIT,
+    normalUsdPerHit: NORMAL_USD_PER_HIT,
+    advancedUsdPerHit: ADVANCED_USD_PER_HIT,
   };
 }
 
@@ -72,8 +72,8 @@ export function publicSkipTraceStatus(cfg, spend, dayKey) {
     creditsToday: Number(day.credits || 0),
     creditsTotal: Number(spend?.creditsTotal || 0),
     estimates: {
-      instantUsdPerHit: INSTANT_USD_PER_HIT,
-      enhancedUsdPerHit: ENHANCED_USD_PER_HIT,
+      normalUsdPerHit: NORMAL_USD_PER_HIT,
+      advancedUsdPerHit: ADVANCED_USD_PER_HIT,
       missesFree: true,
     },
   };
@@ -84,7 +84,11 @@ export function roundUsd(n) {
 }
 
 export function hitPriceUsd(mode) {
-  return mode === 'enhanced' ? ENHANCED_USD_PER_HIT : INSTANT_USD_PER_HIT;
+  return mode === 'advanced' ? ADVANCED_USD_PER_HIT : NORMAL_USD_PER_HIT;
+}
+
+export function creditsForTrace(mode) {
+  return mode === 'advanced' ? 2 : 1;
 }
 
 export function splitPersonName(raw) {
@@ -142,6 +146,112 @@ export function buildLookupRecord(lead, { findOwner = true } = {}) {
 
 export function alreadyTraced(lead) {
   return Boolean(lead?.skipTrace?.tracedAt);
+}
+
+function ownerNames(lead) {
+  const combined = clean(lead?.firstName) && clean(lead?.lastName)
+    ? `${clean(lead.firstName)} ${clean(lead.lastName)}`
+    : lead?.name;
+  const names = splitPersonName(combined);
+  return {
+    first: clean(lead?.firstName) || names.first,
+    last: clean(lead?.lastName) || names.last,
+  };
+}
+
+/**
+ * Named leads use normal skip trace (1 credit). Address-only leads use advanced
+ * (2 credits). Instant lookup is never selected.
+ */
+export function planTrace(lead) {
+  const addr = traceAddressFromLead(lead);
+  if (!addr.address || !addr.city || !addr.state) {
+    return { error: 'Lead needs a street, city, and state to skip trace', skipped: 'invalid' };
+  }
+  const { first, last } = ownerNames(lead);
+  const row = {
+    address: addr.address,
+    city: addr.city,
+    state: addr.state,
+    zip: addr.zip || '',
+    mail_address: clean(lead?.mailAddress) || addr.address,
+    mail_city: clean(lead?.mailCity) || addr.city,
+    mail_state: toStateCode(lead?.mailState) || addr.state,
+    mailing_zip: clean(lead?.mailZip || addr.zip),
+  };
+  if (first && last) {
+    return { traceType: 'normal', creditsPerLead: 1, usd: NORMAL_USD_PER_HIT, row: { ...row, first_name: first, last_name: last } };
+  }
+  return { traceType: 'advanced', creditsPerLead: 2, usd: ADVANCED_USD_PER_HIT, row };
+}
+
+function truthyFlag(value) {
+  return value === true || value === 'true' || value === '1' || value === 1;
+}
+
+function phonesFromQueueHit(hit) {
+  const phones = [];
+  const seen = new Set();
+  const add = (number, type, extra = {}) => {
+    const raw = clean(number);
+    if (!raw) return;
+    const key = raw.replace(/\D/g, '');
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    phones.push(mapPhone({ number: raw, type, ...extra }, false));
+  };
+  const dataset = Array.isArray(hit?.full_dataset?.phones) ? hit.full_dataset.phones : [];
+  if (dataset.length) {
+    for (const phone of dataset) add(phone?.number, phone?.type, phone);
+  }
+  add(hit?.primary_phone, hit?.primary_phone_type || 'mobile', {
+    dnc: hit?.primary_phone_dnc,
+    tcpa: hit?.primary_phone_tcpa,
+  });
+  for (let i = 1; i <= 5; i += 1) add(hit?.[`mobile_${i}`], 'mobile');
+  for (let i = 1; i <= 3; i += 1) add(hit?.[`landline_${i}`], 'landline');
+  for (let i = 1; i <= 5; i += 1) add(hit?.[`voip_${i}`], 'voip');
+  return phones;
+}
+
+function emailsFromQueueHit(hit) {
+  const list = [];
+  for (let i = 1; i <= 5; i += 1) {
+    if (hit?.[`email_${i}`]) list.push({ email: hit[`email_${i}`], rank: i });
+  }
+  for (const row of hit?.full_dataset?.emails || []) list.push(row);
+  return mapEmails(list);
+}
+
+function queueHitToTraceRow(hit, creditsPerLead) {
+  const phones = phonesFromQueueHit(hit);
+  const emails = emailsFromQueueHit(hit);
+  const hitFound = phones.length > 0 || emails.length > 0;
+  const dataset = hit?.full_dataset || {};
+  return {
+    hit: hitFound,
+    credits_deducted: hitFound ? creditsPerLead : 0,
+    persons: [{
+      first_name: hit?.first_name,
+      last_name: hit?.last_name,
+      deceased: Boolean(dataset.deceased),
+      litigator: truthyFlag(dataset.litigator),
+      phones: phones.map((phone) => ({
+        number: phone.number,
+        type: phone.type,
+        carrier: phone.carrier,
+        rank: phone.rank,
+        dnc: phone.dnc,
+        tcpa: phone.litigator,
+      })),
+      emails,
+      relatives: Array.isArray(hit?.relatives) ? hit.relatives : [],
+    }],
+  };
+}
+
+function addressMatchKey(row) {
+  return [row?.address, row?.city, row?.state].map((part) => clean(part).toLowerCase().replace(/[^a-z0-9]/g, '')).join('|');
 }
 
 function mapPhone(raw, personLitigator) {
@@ -212,8 +322,8 @@ function mapPerson(raw, { includeRelatives }) {
 }
 
 /** Turn one Tracerfy result object into the lead patch (phones queued only when not blocked). */
-export function resultToLeadPatch(existing, tracerfyRow, { mode, findOwner, tracedAt }) {
-  const includeRelatives = mode === 'enhanced';
+export function resultToLeadPatch(existing, tracerfyRow, { mode, tracedAt }) {
+  const includeRelatives = true;
   const persons = (Array.isArray(tracerfyRow?.persons) ? tracerfyRow.persons : []).map((p) => mapPerson(p, { includeRelatives }));
   const phones = persons.flatMap((p) => p.phones);
   const emails = persons.flatMap((p) => p.emails);
@@ -239,7 +349,6 @@ export function resultToLeadPatch(existing, tracerfyRow, { mode, findOwner, trac
   const skipTrace = {
     tracedAt,
     mode,
-    findOwner: Boolean(findOwner),
     hit,
     creditsDeducted,
     deceased,
@@ -265,23 +374,51 @@ function spendToday(spend, dayKey) {
   return roundUsd(Number(spend?.spendByDay?.[dayKey]?.usd || 0));
 }
 
+/** Match a finished queue's hits back to the rows that were submitted. Misses are free. */
+export function applyQueueHits(rows, hits, creditsPerLead, tracedAt = new Date().toISOString()) {
+  const byAddress = new Map();
+  for (const hit of hits || []) byAddress.set(addressMatchKey(hit), hit);
+  return (rows || []).map((row) => {
+    const hit = byAddress.get(addressMatchKey(row));
+    const tracerfyRow = hit
+      ? queueHitToTraceRow(hit, creditsPerLead)
+      : { hit: false, credits_deducted: 0, persons: [] };
+    const patch = resultToLeadPatch({ id: row.id }, tracerfyRow, { mode: row.traceType || 'normal', tracedAt });
+    const itemCredits = Number(tracerfyRow.credits_deducted || 0);
+    return {
+      id: row.id,
+      ok: true,
+      pending: false,
+      hit: patch.skipTrace.hit,
+      traceType: row.traceType || 'normal',
+      creditsDeducted: itemCredits,
+      deceased: patch.skipTrace.deceased,
+      phones: patch.skipTrace.phones,
+      emails: patch.skipTrace.emails,
+      relatives: patch.skipTrace.relatives || [],
+      tracedAt,
+      patch,
+    };
+  });
+}
+
 /**
  * Plan + call Tracerfy for leads that are allowed. Does not write Firestore.
  * `fetchImpl` is required and is not called when the feature is off, the key is
  * missing, every lead is already traced, or the spend cap blocks the batch.
  */
 export async function executeSkipTrace(leads, {
-  mode = 'instant',
-  findOwner = true,
   force = false,
   env = process.env,
   fetchImpl,
   spend = {},
   dayKey,
   tracedAt = new Date().toISOString(),
+  timeoutMs,
+  intervalMs,
+  sleep,
 } = {}) {
   const cfg = tracerfyConfig(env);
-  const traceMode = mode === 'enhanced' ? 'enhanced' : 'instant';
   if (!cfg.configured) {
     return { ok: false, status: 503, error: 'skip tracing not configured', called: false, results: [] };
   }
@@ -314,20 +451,19 @@ export async function executeSkipTrace(leads, {
       });
       continue;
     }
-    const built = buildLookupRecord(lead, { findOwner });
+    const built = planTrace(lead);
     if (built.error) {
-      results.push({ id: lead.id, ok: false, skipped: 'invalid', error: built.error, creditsDeducted: 0 });
+      results.push({ id: lead.id, ok: false, skipped: built.skipped || 'invalid', error: built.error, creditsDeducted: 0 });
       continue;
     }
-    pending.push({ lead, record: built.record });
+    pending.push({ lead, ...built });
   }
 
-  const price = hitPriceUsd(traceMode);
   const cap = cfg.dailySpendCapUsd;
   let room = roundUsd(cap - spendToday(spend, dayKey));
   const allowed = [];
   for (const row of pending) {
-    if (room + 1e-9 < price) {
+    if (room + 1e-9 < row.usd) {
       results.push({
         id: row.lead.id,
         ok: false,
@@ -337,7 +473,7 @@ export async function executeSkipTrace(leads, {
       });
       continue;
     }
-    room = roundUsd(room - price);
+    room = roundUsd(room - row.usd);
     allowed.push(row);
   }
 
@@ -359,12 +495,21 @@ export async function executeSkipTrace(leads, {
 
   let creditsDeducted = 0;
   let called = false;
-  for (let i = 0; i < allowed.length; i += MAX_LOOKUP_BATCH) {
-    const slice = allowed.slice(i, i + MAX_LOOKUP_BATCH);
+  const queues = [];
+  const reservedUsd = roundUsd(allowed.reduce((sum, row) => sum + row.usd, 0));
+  for (const traceType of ['normal', 'advanced']) {
+    const slice = allowed.filter((row) => row.traceType === traceType);
+    if (!slice.length) continue;
     called = true;
     let response;
     try {
-      response = await traceLookup(slice.map((s) => s.record), { mode: traceMode, apiKey: cfg.key, fetchImpl });
+      response = await runBatchTrace(slice.map((row) => row.row), traceType, {
+        apiKey: cfg.key,
+        fetchImpl,
+        timeoutMs,
+        intervalMs,
+        sleep,
+      });
     } catch (e) {
       for (const row of slice) {
         results.push({ id: row.lead.id, ok: false, error: e.message || 'Skip tracing failed', creditsDeducted: 0 });
@@ -378,25 +523,50 @@ export async function executeSkipTrace(leads, {
         results,
         creditsDeducted,
         actualUsd: roundUsd(creditsDeducted * USD_PER_CREDIT),
-        reservedUsd: estimateMaxUsd(allowed.length, traceMode),
+        reservedUsd,
+        queues,
       };
     }
-    const rows = response.results || [];
-    const itemsHaveCredits = rows.some((r) => Number(r?.credits_deducted));
-    slice.forEach((row, idx) => {
-      const tracerfyRow = { ...(rows[idx] || { hit: false, persons: [] }) };
-      if (!Number(tracerfyRow.credits_deducted) && !itemsHaveCredits) {
-        const hits = rows.filter((r) => r?.hit).length || slice.filter((_, j) => rows[j]?.hit).length;
-        const aggregate = Number(response.creditsDeducted || 0);
-        tracerfyRow.credits_deducted = tracerfyRow.hit && hits ? aggregate / hits : 0;
+    queues.push({
+      id: response.queueId,
+      traceType,
+      pending: response.pending,
+      creditsPerLead: response.creditsPerLead || creditsForTrace(traceType),
+    });
+    if (response.pending) {
+      for (const row of slice) {
+        results.push({
+          id: row.lead.id,
+          ok: true,
+          pending: true,
+          queueId: response.queueId,
+          traceType,
+          address: row.row.address,
+          city: row.row.city,
+          state: row.row.state,
+          creditsDeducted: 0,
+          phones: [],
+          emails: [],
+          relatives: [],
+        });
       }
-      const patch = resultToLeadPatch(row.lead, tracerfyRow, { mode: traceMode, findOwner, tracedAt });
+      continue;
+    }
+    const hits = new Map();
+    for (const hit of response.hits || []) hits.set(addressMatchKey(hit), hit);
+    for (const row of slice) {
+      const hit = hits.get(addressMatchKey(row.row));
+      const tracerfyRow = hit
+        ? queueHitToTraceRow(hit, response.creditsPerLead || row.creditsPerLead)
+        : { hit: false, credits_deducted: 0, persons: [] };
+      const patch = resultToLeadPatch(row.lead, tracerfyRow, { mode: traceType, tracedAt });
       const itemCredits = Number(tracerfyRow.credits_deducted || 0);
       creditsDeducted += itemCredits;
       results.push({
         id: row.lead.id,
         ok: true,
         hit: patch.skipTrace.hit,
+        traceType,
         creditsDeducted: itemCredits,
         deceased: patch.skipTrace.deceased,
         phones: patch.skipTrace.phones,
@@ -405,19 +575,20 @@ export async function executeSkipTrace(leads, {
         tracedAt,
         patch,
       });
-    });
+    }
   }
 
+  const stillPending = queues.some((queue) => queue.pending);
   return {
     ok: true,
     status: 200,
+    pending: stillPending,
     called,
     results,
+    queues,
     creditsDeducted,
-    reservedUsd: estimateMaxUsd(allowed.length, traceMode),
+    reservedUsd,
     actualUsd: roundUsd(creditsDeducted * USD_PER_CREDIT),
-    mode: traceMode,
-    findOwner: Boolean(findOwner),
   };
 }
 
