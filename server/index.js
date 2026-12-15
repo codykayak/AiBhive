@@ -95,6 +95,7 @@ import { registerTartarRoutes } from './tartarRoutes.js';
 import { registerResearchLabRoutes } from './researchLabRoutes.js';
 import { registerProsRoutes } from './prosRoutes.js';
 import { registerLeadAgentRoutes } from './leadAgent/routes.js';
+import { loadTracerfyApiKeyFromSecretManager } from './leadAgent/tracerfySecret.js';
 import {
   leadAgentIosInstallHtml,
   resolveLeadAgentIosInstallUrl,
@@ -814,6 +815,8 @@ app.get('/api/health', (_req, res) => {
   body.env = {
     gemini: Boolean(process.env.GEMINI_API_KEY),
     grok: Boolean(process.env.XAI_API_KEY || process.env.GROK_API_KEY),
+    tracerfy: Boolean(String(process.env.TRACERFY_API_KEY || '').trim()),
+    tracerfyEnabled: /^(1|true|yes|on)$/i.test(String(process.env.TRACERFY_ENABLED || '').trim()),
     cartesia: Boolean(process.env.CARTESIA_API_KEY),
     stripe: Boolean(process.env.STRIPE_SECRET_KEY),
     googleCredentials: Boolean(process.env.GOOGLE_APPLICATION_CREDENTIALS),
@@ -3641,7 +3644,11 @@ app.get('*', (req, res) => {
 
 app.use(httpErrorMiddleware);
 
-app.listen(port, () => {
-  console.log(`Server is running on port ${port}`);
-  startWeeklyGrokModelRefresh();
-});
+loadTracerfyApiKeyFromSecretManager()
+  .catch(() => {})
+  .finally(() => {
+    app.listen(port, () => {
+      console.log(`Server is running on port ${port}`);
+      startWeeklyGrokModelRefresh();
+    });
+  });
