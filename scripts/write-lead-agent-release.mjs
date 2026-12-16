@@ -51,7 +51,7 @@ if (firebaseGzUrl) {
   manifest.firebaseGzUrl = firebaseGzUrl;
 }
 
-manifest.releaseNotes = `${version} (versionCode ${versionCode}) — Texts go out every 6-15 minutes (the spacing set on the server) up to the daily cap, instead of a random 5-15 a day spread over the whole day. Weekday first text 9 AM Pacific, weekends 11 AM, stop by 8 PM.`;
+manifest.releaseNotes = `${version} (versionCode ${versionCode}) — Start Process turns server automation on and shows the real send result. Inbound auto-replies only for real-estate and job texts, with buyers, applicants, and a link to aibhive.com/jobs when someone has not applied.`;
 
 fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 console.log('Updated', manifestPath);

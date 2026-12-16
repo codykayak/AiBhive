@@ -14,6 +14,11 @@ export type Business = {
   twilioTokenSet?: boolean;
   agentEnabled?: boolean;
   automationEnabled?: boolean;
+  autoRepliesEnabled?: boolean;
+  autoReplyDailyCap?: number;
+  autoReplyMinConfidence?: number;
+  autoReplyMaxPerContact?: number;
+  autoReplyContactTags?: string[];
   minDelayMinutes?: number;
   maxDelayMinutes?: number;
   sendWindowStart?: number;

@@ -9,6 +9,8 @@ import { ensureSmsPermissions, readPermissionFlags } from '../lib/permissions';
 import { runAllowAndStart, withTimeout } from '../lib/onboardingMachine';
 import { sendNextLeadNow, startAutomation } from '../lib/automationRunner';
 import { businessZone } from '../lib/localAutomation';
+import { describeOutboundReason, fetchAutomationStatus, startServerAutomation } from '../lib/api';
+import { requestAutoReplyPermissions } from '../lib/permissions';
 
 type ProcessPhase = 'idle' | 'starting' | 'running' | 'error';
 
@@ -27,9 +29,21 @@ export default function MacroreiStart() {
   const [sentToday, setSentToday] = useState(0);
   const [dailyLimit, setDailyLimit] = useState(25);
   const [error, setError] = useState('');
+  const [serverOn, setServerOn] = useState<boolean | null>(null);
+  const [permissionNote, setPermissionNote] = useState('');
   const logRef = useRef({ onLog: (line: string) => setDetail(line) });
+  const lastServerFetch = useRef(0);
 
   const refreshStatus = useCallback(async () => {
+    if (Date.now() - lastServerFetch.current > 20_000) {
+      lastServerFetch.current = Date.now();
+      try {
+        const remote = await fetchAutomationStatus('macrorei');
+        setServerOn(remote?.automationEnabled !== false);
+      } catch {
+        /* keep the last server reading */
+      }
+    }
     if (KeepAlive) {
       const status = await KeepAlive.getStatus().catch(() => null);
       if (status) {
@@ -70,6 +84,14 @@ export default function MacroreiStart() {
   useEffect(() => {
     if (gate !== 'home') return;
     void setActive('macrorei');
+    void requestAutoReplyPermissions().then((flags) => {
+      const missing = [
+        flags.contacts ? '' : 'Read contacts (so friends and family are not auto-replied)',
+        flags.receive ? '' : 'Receive SMS',
+        flags.notifications ? '' : 'Notifications (Approve / Edit and hot-lead alerts)',
+      ].filter(Boolean);
+      setPermissionNote(missing.length ? `Still needed: ${missing.join('; ')}.` : '');
+    });
     void refreshStatus();
     const id = setInterval(() => void refreshStatus(), 4000);
     return () => clearInterval(id);
@@ -95,6 +117,10 @@ export default function MacroreiStart() {
       const business = businesses.find((b) => b.id === 'macrorei') ?? active;
       if (!business) throw new Error('MacroREI business profile missing.');
       await syncNativeSnapshot(business, leads);
+
+      setDetail('Turning server automation on…');
+      await startServerAutomation(business.id);
+      setServerOn(true);
 
       if (Platform.OS === 'android' && KeepAlive) {
         setDetail('Starting outreach service…');
@@ -123,7 +149,10 @@ export default function MacroreiStart() {
         });
         setDetail('Sending first text now…');
         if (KeepAlive.sendOneOutbound) {
-          await KeepAlive.sendOneOutbound();
+          const sent = await KeepAlive.sendOneOutbound();
+          const reason = typeof sent === 'boolean' ? (sent ? 'sent' : '') : sent?.reason;
+          const ok = typeof sent === 'boolean' ? sent : Boolean(sent?.ok);
+          setDetail(ok ? 'First text sent.' : describeOutboundReason(reason));
         } else {
           await sendNextLeadNow({
             onLog: logRef.current.onLog,
@@ -131,6 +160,7 @@ export default function MacroreiStart() {
             getLeads: () => leads,
             upsertLead,
           });
+          setDetail('First text sent.');
         }
       } else {
         await startAutomation({
@@ -140,16 +170,16 @@ export default function MacroreiStart() {
           upsertLead,
         });
         setDetail('Sending first text now…');
-        await sendNextLeadNow({
+        const sent = await sendNextLeadNow({
           onLog: logRef.current.onLog,
           getBusiness: () => business,
           getLeads: () => leads,
           upsertLead,
         });
+        setDetail(sent === false ? 'No text sent' : 'First text sent.');
       }
 
       setPhase('running');
-      setDetail('First text queued. Outreach will continue through the daily window.');
       await refreshStatus();
     } catch (e) {
       setPhase('error');
@@ -187,12 +217,14 @@ export default function MacroreiStart() {
 
       <View style={[styles.card, running && styles.cardRunning]}>
         <Text style={styles.cardTitle}>{running ? 'Process running' : 'Process not started'}</Text>
+        {serverOn === false ? <Text style={styles.serverOff}>Server: OFF</Text> : null}
         <Text style={styles.cardBody}>{statusLine || 'Tap Start Process to arm SMS outreach.'}</Text>
         <Text style={styles.stat}>
           Sent today: <Text style={styles.statEm}>{sentToday}</Text> / {dailyLimit}
           {active ? ` · window ${businessZone(active)}` : ''}
         </Text>
         {detail ? <Text style={styles.detail}>{detail}</Text> : null}
+        {permissionNote ? <Text style={styles.detail}>{permissionNote}</Text> : null}
         {error ? <Text style={styles.error}>{error}</Text> : null}
       </View>
 
@@ -237,6 +269,7 @@ const styles = StyleSheet.create({
   },
   cardRunning: { borderColor: AMBER },
   cardTitle: { fontSize: 13, fontWeight: '800', color: AMBER, textTransform: 'uppercase', letterSpacing: 0.6 },
+  serverOff: { marginTop: 8, color: '#fecaca', fontWeight: '800', fontSize: 16 },
   cardBody: { marginTop: 10, color: '#e2e8f0', lineHeight: 21, fontSize: 15 },
   stat: { marginTop: 12, color: '#94a3b8', fontSize: 14 },
   statEm: { color: '#fff', fontWeight: '800' },

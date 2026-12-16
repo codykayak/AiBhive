@@ -22,12 +22,20 @@ class SmsReceiver : BroadcastReceiver() {
       sb.append(msg.messageBody ?: "")
     }
     val body = sb.toString()
+    val addresses = mutableSetOf<String>()
+    for (pdu in pdus) {
+      val msg = SmsMessage.createFromPdu(pdu as ByteArray, format)
+      val addr = msg.originatingAddress
+      if (!addr.isNullOrBlank()) addresses.add(addr)
+    }
+    val isGroup = addresses.size > 1
+    val mediaOnly = body.isBlank()
     val pendingResult = goAsync()
     val appContext = context.applicationContext
     Thread {
       var handled = false
       try {
-        handled = LeadAgentApi.forwardInbound(appContext, from, body)
+        handled = LeadAgentApi.forwardInbound(appContext, from, body, mediaOnly = mediaOnly, isGroup = isGroup)
         if (!handled) AutomationKeepAliveService.start(appContext)
       } catch (_: Exception) {
         LeadAgentStore.enqueueInbound(appContext, from, body)

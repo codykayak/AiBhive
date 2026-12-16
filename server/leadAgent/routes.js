@@ -40,6 +40,7 @@ import {
   shouldSkipPhoneOutreachTick,
 } from './readCache.js';
 import { processInboundSms, incrementDailySms as incrementDailySmsShared } from './inboundHandler.js';
+import { registerAutoReplyRoutes } from './inboundAutoReply.js';
 import { registerOwnerOutboundTouch, runOutreachTick } from './outreachSequence.js';
 import {
   buildPhoneFields,
@@ -125,6 +126,13 @@ async function canSendSms(business) {
 export function registerLeadAgentRoutes(app, db) {
   const auth = (req, res, opts) => requireAuth(req, res, db, opts);
   registerSkipTraceRoutes(app, db);
+  registerAutoReplyRoutes(app, {
+    db,
+    auth,
+    wsUid,
+    getBusinessDoc,
+    defaultWorkspaceUid,
+  });
 
   /** Google sign-in for mobile app (redirects back with ?idToken=) */
   app.get('/api/lead-agent/auth/mobile', (req, res) => {

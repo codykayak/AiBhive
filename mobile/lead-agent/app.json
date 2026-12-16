@@ -2,7 +2,7 @@
   "expo": {
     "name": "AiBhive Lead Agent",
     "slug": "lead-agent",
-    "version": "1.6.2",
+    "version": "1.6.3",
     "orientation": "portrait",
     "scheme": "leadagent",
     "userInterfaceStyle": "light",
@@ -28,10 +28,11 @@
         "backgroundColor": "#1e4d2b"
       },
       "package": "com.aibhive.leadagent",
-      "versionCode": 14,
+      "versionCode": 15,
       "permissions": [
         "SEND_SMS",
         "RECEIVE_SMS",
+        "READ_CONTACTS",
         "READ_SMS",
         "READ_PHONE_STATE",
         "CALL_PHONE",

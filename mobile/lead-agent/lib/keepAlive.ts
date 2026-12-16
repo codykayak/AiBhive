@@ -33,7 +33,7 @@ type NativeKeepAlive = {
   openExactAlarmSettings: () => void;
   openAppSettings?: () => void;
   setPermissionReport?: (json: string) => void;
-  sendOneOutbound?: () => Promise<boolean>;
+  sendOneOutbound?: () => Promise<{ ok: boolean; reason?: string; http?: number } | boolean>;
 };
 
 export const KeepAlive: NativeKeepAlive | null =

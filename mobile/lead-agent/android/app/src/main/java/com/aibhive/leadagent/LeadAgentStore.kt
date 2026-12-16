@@ -52,6 +52,22 @@ object LeadAgentStore {
     return prefs(context).getString("enabled", "1") != "0"
   }
 
+  fun markAutoReplySent(context: Context, id: String) {
+    if (id.isBlank()) return
+    val ids = autoReplySentIds(context).toMutableList()
+    if (!ids.contains(id)) ids.add(id)
+    while (ids.size > 40) ids.removeAt(0)
+    prefs(context).edit().putString("autoSentIds", ids.joinToString(",")).apply()
+  }
+
+  fun wasAutoReplySent(context: Context, id: String): Boolean {
+    return autoReplySentIds(context).contains(id)
+  }
+
+  private fun autoReplySentIds(context: Context): List<String> {
+    return prefs(context).getString("autoSentIds", "").orEmpty().split(',').filter { it.isNotBlank() }
+  }
+
   fun setEnabled(context: Context, enabled: Boolean) {
     prefs(context).edit().putString("enabled", if (enabled) "1" else "0").apply()
   }

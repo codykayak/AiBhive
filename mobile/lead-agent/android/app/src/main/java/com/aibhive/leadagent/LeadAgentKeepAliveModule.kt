@@ -61,8 +61,12 @@ class LeadAgentKeepAliveModule(private val reactContext: ReactApplicationContext
   @ReactMethod
   fun sendOneOutbound(promise: Promise) {
     try {
-      val ok = LeadAgentApi.sendNext(reactContext)
-      promise.resolve(ok)
+      val detail = LeadAgentApi.sendNextDetail(reactContext)
+      val map = Arguments.createMap()
+      map.putBoolean("ok", detail.optBoolean("ok"))
+      map.putString("reason", detail.optString("reason"))
+      map.putInt("http", detail.optInt("http"))
+      promise.resolve(map)
     } catch (e: Exception) {
       promise.reject("OUTBOUND_SEND", e.message, e)
     }
