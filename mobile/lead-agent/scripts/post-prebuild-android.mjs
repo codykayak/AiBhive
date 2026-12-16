@@ -29,6 +29,7 @@ function patchManifest() {
   const manifestPath = path.join(root, 'android', 'app', 'src', 'main', 'AndroidManifest.xml');
   let xml = fs.readFileSync(manifestPath, 'utf8');
   const perms = [
+    'android.permission.READ_CONTACTS',
     'android.permission.RECEIVE_BOOT_COMPLETED',
     'android.permission.FOREGROUND_SERVICE',
     'android.permission.FOREGROUND_SERVICE_SPECIAL_USE',
@@ -42,6 +43,11 @@ function patchManifest() {
     if (!xml.includes(perm)) {
       xml = xml.replace('<manifest xmlns:android="http://schemas.android.com/apk/res/android">', `<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n  <uses-permission android:name="${perm}"/>`);
     }
+  }
+  if (!xml.includes('AutoReplyActionReceiver')) {
+    const actionReceiver = `
+    <receiver android:name=".AutoReplyActionReceiver" android:exported="false"/>`;
+    xml = xml.replace('</application>', `${actionReceiver}\n  </application>`);
   }
   if (!xml.includes('SmsReceiver')) {
     const receiver = `

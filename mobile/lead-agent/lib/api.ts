@@ -56,11 +56,75 @@ export async function syncBusinesses() {
   }
 }
 
+export async function apiFetchBusinesses() {
+  return apiFetch('/api/lead-agent/businesses');
+}
+
 export async function saveBusiness(businessId: string, patch: Partial<Business>) {
   return apiFetch(`/api/lead-agent/businesses/${businessId}`, {
     method: 'PUT',
     body: JSON.stringify(patch),
   });
+}
+
+const SERVER_OWNED = [
+  'smsSentByDay',
+  'autoRepliesSentByDay',
+  'automationHeartbeat',
+  'automationCommand',
+  'automationLastSendAt',
+  'automationLastTest',
+  'automationFcmToken',
+  'updatedAt',
+  'createdAt',
+];
+
+/** Settings saves must send every settings field. Operational counters stay on the server. */
+export function fullBusinessPayload(business: Business, patch: Partial<Business> = {}): Business {
+  const payload: Business = { ...business, ...patch, id: business.id };
+  for (const key of SERVER_OWNED) delete (payload as Record<string, unknown>)[key];
+  return payload;
+}
+
+export async function saveFullBusiness(business: Business, patch: Partial<Business> = {}) {
+  return saveBusiness(business.id, fullBusinessPayload(business, patch));
+}
+
+export async function fetchAutomationStatus(businessId: string) {
+  return apiFetch(`/api/lead-agent/businesses/${businessId}/automation/status`);
+}
+
+export async function startServerAutomation(businessId: string) {
+  return apiFetch(`/api/lead-agent/businesses/${businessId}/automation/command`, {
+    method: 'POST',
+    body: JSON.stringify({ action: 'start' }),
+  });
+}
+
+export async function fetchInboundLog(businessId: string) {
+  return apiFetch(`/api/lead-agent/businesses/${businessId}/inbound-log`);
+}
+
+export async function fetchInboundDrafts(businessId: string) {
+  return apiFetch(`/api/lead-agent/businesses/${businessId}/inbound-drafts`);
+}
+
+export async function approveInboundDraft(businessId: string, draftId: string, body?: string) {
+  return apiFetch(`/api/lead-agent/businesses/${businessId}/inbound-drafts/${draftId}/approve`, {
+    method: 'POST',
+    body: JSON.stringify(body ? { body } : {}),
+  });
+}
+
+export function describeOutboundReason(reason?: string) {
+  const key = String(reason || '').trim();
+  if (key === 'sent' || key === 'ok') return 'First text sent.';
+  if (key === 'automation_off') return 'Server automation is OFF';
+  if (key === 'outside_hours') return 'outside send window';
+  if (key === 'daily_cap') return 'daily cap reached';
+  if (key === 'no_leads') return 'No leads waiting to text';
+  if (key === 'sms_permission') return 'Send SMS permission is required';
+  return key || 'No text sent';
 }
 
 export async function postInbound(businessId: string, from: string, body: string, leadId?: string) {

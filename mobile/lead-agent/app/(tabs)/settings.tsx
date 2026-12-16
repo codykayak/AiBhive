@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
-import { saveBusiness, checkLeadAgentHealth, refreshBusinessRag } from '../../lib/api';
+import { saveFullBusiness, apiFetchBusinesses, checkLeadAgentHealth, refreshBusinessRag } from '../../lib/api';
 import { useApp } from '../../lib/context';
 import { syncNativeSnapshot } from '../../lib/keepAlive';
 import {
@@ -33,6 +33,9 @@ export default function SettingsScreen() {
   const [serverStatus, setServerStatus] = useState('');
   const [agentOn, setAgentOn] = useState(true);
   const [automationOn, setAutomationOn] = useState(true);
+  const [autoRepliesOn, setAutoRepliesOn] = useState(true);
+  const [autoCap, setAutoCap] = useState('40');
+  const [contactTags, setContactTags] = useState('Buyer, Seller, Lead, Agent, Caller');
   const [newName, setNewName] = useState('');
 
   useEffect(() => {
@@ -47,6 +50,9 @@ export default function SettingsScreen() {
     setTwilioFrom(active.twilioFrom || '');
     setAgentOn(active.agentEnabled !== false);
     setAutomationOn(active.automationEnabled !== false);
+    setAutoRepliesOn(active.autoRepliesEnabled !== false);
+    setAutoCap(String(active.autoReplyDailyCap || 40));
+    setContactTags((active.autoReplyContactTags || ['Buyer', 'Seller', 'Lead', 'Agent', 'Caller']).join(', '));
   }, [active?.id]);
 
   useEffect(() => {
@@ -71,12 +77,20 @@ export default function SettingsScreen() {
       twilioFrom,
       agentEnabled: agentOn,
       automationEnabled: automationOn,
+      autoRepliesEnabled: autoRepliesOn,
+      autoReplyDailyCap: Number(autoCap) || 40,
+      autoReplyContactTags: contactTags.split(',').map((tag) => tag.trim()).filter(Boolean),
     };
     await updateBusiness(patch);
     try {
-      await saveBusiness(active.id, { ...patch, twilioToken: twilioToken || undefined });
-    } catch {
-      /* local-only ok */
+      const remote = await apiFetchBusinesses();
+      const found = (remote.businesses || []).find((b: Business) => b.id === active.id);
+      const base = found ? { ...active, ...found } : active;
+      await saveFullBusiness(base, { ...patch, ...(twilioToken ? { twilioToken } : {}) } as Partial<Business>);
+      setServerStatus('Saved.');
+    } catch (e) {
+      setServerStatus(`Not saved on the server: ${String(e)}`);
+      return;
     }
     await setApiBase(apiBase);
     await setAuthToken(token || null);
@@ -150,6 +164,19 @@ export default function SettingsScreen() {
         <Text>Cold outbound automation</Text>
         <Switch value={automationOn} onValueChange={setAutomationOn} />
       </View>
+      <View style={styles.row}>
+        <Text>Auto-replies</Text>
+        <Switch value={autoRepliesOn} onValueChange={setAutoRepliesOn} />
+      </View>
+      <Text style={styles.hint}>
+        Replies only to people this phone already texted, saved buyers and applicants, or unknown numbers that are
+        clearly about real estate or a job. Contacts are skipped unless the name includes Buyer, Seller, Lead, Agent,
+        or Caller. Default on. Not counted against the cold-text cap.
+      </Text>
+      <Text style={styles.label}>Auto-reply cap per day</Text>
+      <TextInput style={styles.input} keyboardType="number-pad" value={autoCap} onChangeText={setAutoCap} />
+      <Text style={styles.label}>Contact tags that may be auto-replied</Text>
+      <TextInput style={styles.input} value={contactTags} onChangeText={setContactTags} />
       <Text style={styles.label}>Daily SMS max (avoid blacklist)</Text>
       <TextInput style={styles.input} keyboardType="number-pad" value={limit} onChangeText={setLimit} />
       <Text style={styles.label}>Suggested daily sends</Text>

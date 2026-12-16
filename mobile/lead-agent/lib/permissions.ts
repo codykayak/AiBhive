@@ -5,6 +5,7 @@ const SEND = PermissionsAndroid.PERMISSIONS.SEND_SMS;
 const RECEIVE = PermissionsAndroid.PERMISSIONS.RECEIVE_SMS;
 const READ = PermissionsAndroid.PERMISSIONS.READ_SMS;
 const NOTIFICATIONS = PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS;
+const CONTACTS = PermissionsAndroid.PERMISSIONS.READ_CONTACTS;
 
 /** Checked and requested together. Anything else is optional and is not part of the gate. */
 export const GATE_PERMISSIONS = [SEND];
@@ -90,10 +91,27 @@ export async function ensureUnattendedPermissions(): Promise<boolean> {
   return sendSmsGranted();
 }
 
-export async function requestOptionalPermission(which: 'RECEIVE_SMS' | 'READ_SMS' | 'POST_NOTIFICATIONS'): Promise<SendSmsStatus> {
+export async function requestOptionalPermission(
+  which: 'RECEIVE_SMS' | 'READ_SMS' | 'POST_NOTIFICATIONS' | 'READ_CONTACTS',
+): Promise<SendSmsStatus> {
   if (Platform.OS !== 'android') return 'granted';
   const permission =
-    which === 'RECEIVE_SMS' ? RECEIVE : which === 'READ_SMS' ? READ : NOTIFICATIONS;
+    which === 'RECEIVE_SMS'
+      ? RECEIVE
+      : which === 'READ_SMS'
+        ? READ
+        : which === 'READ_CONTACTS'
+          ? CONTACTS
+          : NOTIFICATIONS;
   const result = await PermissionsAndroid.request(permission);
   return normalizeSendStatus(result);
+}
+
+/** Contacts, inbound SMS, and notifications. Send SMS stays a separate gate. */
+export async function requestAutoReplyPermissions(): Promise<{ contacts: boolean; receive: boolean; notifications: boolean }> {
+  if (Platform.OS !== 'android') return { contacts: true, receive: true, notifications: true };
+  const contacts = (await requestOptionalPermission('READ_CONTACTS')) === 'granted';
+  const receive = (await requestOptionalPermission('RECEIVE_SMS')) === 'granted';
+  const notifications = (await requestOptionalPermission('POST_NOTIFICATIONS')) === 'granted';
+  return { contacts, receive, notifications };
 }

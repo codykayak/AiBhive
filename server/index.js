@@ -3250,6 +3250,9 @@ async function getLeadAgentReleaseManifest() {
 /** MacroREI Lead Agent — install on Android phone from Chrome (no PC). */
 app.get('/api/download/lead-agent', async (req, res) => {
   const manifest = await getLeadAgentReleaseManifest();
+  if (req.query.meta === '1') {
+    return res.json(manifest || { error: 'Lead Agent release manifest is not published yet.' });
+  }
   if (manifest?.firebaseApkUrl && req.query.local !== '1') {
     return res.redirect(302, manifest.firebaseApkUrl);
   }

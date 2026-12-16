@@ -283,20 +283,43 @@ object LeadAgentApi {
     }
   }
 
-  fun forwardInbound(context: Context, from: String, body: String, enqueueOnFailure: Boolean = true): Boolean {
-    if (from.isBlank() || body.isBlank()) return true
+  fun forwardInbound(
+    context: Context,
+    from: String,
+    body: String,
+    enqueueOnFailure: Boolean = true,
+    mediaOnly: Boolean = false,
+    isGroup: Boolean = false,
+  ): Boolean {
+    if (from.isBlank() || (body.isBlank() && !mediaOnly)) return true
     val id = LeadAgentStore.businessId(context)
+    val contact = lookupContact(context, from)
+    val payload = JSONObject()
+      .put("from", from)
+      .put("body", body)
+      .put("mediaOnly", mediaOnly || body.isBlank())
+      .put("isGroup", isGroup)
+      .put("contactsChecked", contact.checked)
+      .put("inContacts", contact.inContacts)
+      .put("contactName", contact.name)
     return try {
-      val res = post(context, "/api/lead-agent/businesses/$id/inbound", JSONObject().put("from", from).put("body", body))
+      val res = post(context, "/api/lead-agent/businesses/$id/inbound", payload)
       if (res.optInt("_http") !in 200..299) {
         if (enqueueOnFailure) LeadAgentStore.enqueueInbound(context, from, body)
         false
       } else {
-        val reply = res.optString("reply")
-        if (reply.isNotBlank() && hasSmsPermission(context)) {
-          sendSms(from, reply.take(640))
+        val notify = res.optJSONObject("notify")
+        if (notify != null) {
+          AutoReplyNotifier.showNotice(context, notify.optString("title"), notify.optString("body"))
         }
-        LeadAgentStore.log(context, "inbound from $from")
+        val draft = res.optJSONObject("draft")
+        if (draft != null) {
+          AutoReplyNotifier.showDraft(context, draft.optString("id"), draft.optString("to"), draft.optString("body"))
+        }
+        val scheduled = res.optJSONObject("scheduled")
+        val notBefore = scheduled?.optString("notBefore").orEmpty()
+        if (notBefore.isNotBlank()) scheduleAutoReplyWake(context, notBefore)
+        LeadAgentStore.log(context, "inbound ${res.optString("decision")} ${res.optString("reason")}")
         true
       }
     } catch (_: Exception) {
@@ -305,8 +328,101 @@ object LeadAgentApi {
     }
   }
 
-  fun sendNext(context: Context): Boolean {
-    if (!hasSmsPermission(context)) return false
+  /** Sends only replies the server already queued. Does not call outbound-next. */
+  fun flushDueAutoReplies(context: Context): Long {
+    if (!hasSmsPermission(context)) return 0L
+    val id = LeadAgentStore.businessId(context)
+    val res = try {
+      post(context, "/api/lead-agent/businesses/$id/auto-replies/pull", JSONObject())
+    } catch (_: Exception) {
+      return 0L
+    }
+    if (res.optInt("_http") !in 200..299) return 0L
+    val due = res.optJSONArray("due") ?: JSONArray()
+    for (i in 0 until due.length()) {
+      val row = due.optJSONObject(i) ?: continue
+      val queueId = row.optString("id")
+      val to = row.optString("to")
+      val text = row.optString("body")
+      if (queueId.isBlank() || to.isBlank() || text.isBlank()) continue
+      if (LeadAgentStore.wasAutoReplySent(context, queueId)) {
+        try {
+          post(context, "/api/lead-agent/businesses/$id/auto-replies/$queueId/sent", JSONObject())
+        } catch (_: Exception) {
+          /* retry the ack next loop */
+        }
+        continue
+      }
+      try {
+        sendSms(to, text)
+        LeadAgentStore.markAutoReplySent(context, queueId)
+        post(context, "/api/lead-agent/businesses/$id/auto-replies/$queueId/sent", JSONObject())
+        LeadAgentStore.log(context, "auto-reply $to")
+      } catch (e: Exception) {
+        LeadAgentStore.log(context, "auto-reply failed")
+      }
+    }
+    val next = res.optString("nextNotBefore")
+    if (next.isNotBlank()) scheduleAutoReplyWake(context, next)
+    return parseIsoMillis(next)
+  }
+
+  fun approveDraft(context: Context, draftId: String) {
+    val id = LeadAgentStore.businessId(context)
+    val res = post(context, "/api/lead-agent/businesses/$id/inbound-drafts/$draftId/approve", JSONObject())
+    val notBefore = res.optString("notBefore")
+    if (notBefore.isNotBlank()) scheduleAutoReplyWake(context, notBefore)
+    flushDueAutoReplies(context)
+  }
+
+  private fun scheduleAutoReplyWake(context: Context, iso: String) {
+    val at = parseIsoMillis(iso)
+    if (at <= 0L) return
+    AutomationAlarms.scheduleAutoReply(context, at)
+  }
+
+  private fun parseIsoMillis(iso: String): Long {
+    if (iso.isBlank()) return 0L
+    return try {
+      java.time.Instant.parse(iso).toEpochMilli()
+    } catch (_: Exception) {
+      0L
+    }
+  }
+
+  private data class ContactHit(val checked: Boolean, val inContacts: Boolean, val name: String)
+
+  private fun lookupContact(context: Context, phone: String): ContactHit {
+    if (context.checkSelfPermission(android.Manifest.permission.READ_CONTACTS) != PackageManager.PERMISSION_GRANTED) {
+      return ContactHit(checked = false, inContacts = false, name = "")
+    }
+    val uri = android.net.Uri.withAppendedPath(
+      android.provider.ContactsContract.PhoneLookup.CONTENT_FILTER_URI,
+      android.net.Uri.encode(phone),
+    )
+    return try {
+      context.contentResolver.query(
+        uri,
+        arrayOf(android.provider.ContactsContract.PhoneLookup.DISPLAY_NAME),
+        null,
+        null,
+        null,
+      )?.use { cursor ->
+        if (cursor.moveToFirst()) {
+          ContactHit(checked = true, inContacts = true, name = cursor.getString(0) ?: "")
+        } else {
+          ContactHit(checked = true, inContacts = false, name = "")
+        }
+      } ?: ContactHit(checked = true, inContacts = false, name = "")
+    } catch (_: Exception) {
+      ContactHit(checked = false, inContacts = false, name = "")
+    }
+  }
+
+  fun sendNext(context: Context): Boolean = sendNextDetail(context).optBoolean("ok")
+
+  fun sendNextDetail(context: Context): JSONObject {
+    if (!hasSmsPermission(context)) return outboundResult(false, "sms_permission", 0)
     val id = LeadAgentStore.businessId(context)
     val body = JSONObject()
     val leads = LeadAgentStore.readLeads(context)
@@ -317,17 +433,18 @@ object LeadAgentApi {
       post(context, "/api/lead-agent/businesses/$id/outbound-next", body)
     } catch (e: Exception) {
       LeadAgentStore.log(context, "outbound-next failed")
-      return false
+      return outboundResult(false, "outbound_failed", 0)
     }
     val code = res.optInt("_http")
     if (code == 429 || res.optBoolean("done") || code !in 200..299) {
-      LeadAgentStore.log(context, res.optString("error").ifBlank { res.optString("reason").ifBlank { "no lead ($code)" } })
-      return false
+      val reason = res.optString("error").ifBlank { res.optString("reason").ifBlank { "no_leads" } }
+      LeadAgentStore.log(context, reason)
+      return outboundResult(false, reason, code)
     }
     val phone = res.optString("phone")
     val text = res.optString("body")
     val leadId = res.optString("leadId")
-    if (phone.isBlank() || text.isBlank()) return false
+    if (phone.isBlank() || text.isBlank()) return outboundResult(false, "no_leads", code)
     sendSms(phone, text)
     LeadAgentStore.markSent(context, phone)
     LeadAgentStore.log(context, "sent $phone")
@@ -341,7 +458,11 @@ object LeadAgentApi {
       LeadAgentStore.log(context, "device-sent retry later")
     }
     markLeadTexted(context, leadId, phone)
-    return true
+    return outboundResult(true, "sent", code)
+  }
+
+  private fun outboundResult(ok: Boolean, reason: String, http: Int): JSONObject {
+    return JSONObject().put("ok", ok).put("reason", reason).put("http", http)
   }
 
   private fun markLeadTexted(context: Context, leadId: String, phone: String) {

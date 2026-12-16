@@ -16,6 +16,7 @@ export default function TabsLayout() {
       <Tabs.Screen name="automation" options={{ title: 'Automation', tabBarIcon: tabIcon('flash-outline') }} />
       <Tabs.Screen name="dialer" options={{ title: 'Dial / SMS', tabBarIcon: tabIcon('call-outline') }} />
       <Tabs.Screen name="workmode" options={{ title: 'Work Mode', tabBarIcon: tabIcon('briefcase-outline') }} />
+      <Tabs.Screen name="inbox" options={{ title: 'Inbox', tabBarIcon: tabIcon('chatbox-outline') }} />
       <Tabs.Screen name="settings" options={{ title: 'Settings', tabBarIcon: tabIcon('settings-outline') }} />
     </Tabs>
   );

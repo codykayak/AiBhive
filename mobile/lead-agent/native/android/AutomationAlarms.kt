@@ -30,6 +30,10 @@ object AutomationAlarms {
     schedule(context, ACTION_SOON, 1003, System.currentTimeMillis() + delayMs)
   }
 
+  fun scheduleAutoReply(context: Context, triggerAtMillis: Long) {
+    schedule(context, "com.aibhive.leadagent.AUTO_REPLY", 1004, triggerAtMillis)
+  }
+
   private fun schedule(context: Context, action: String, request: Int, triggerAtMillis: Long) {
     try {
       val am = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return

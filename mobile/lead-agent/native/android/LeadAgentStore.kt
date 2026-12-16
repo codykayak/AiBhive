@@ -33,12 +33,39 @@ object LeadAgentStore {
     return prefs(context).getString("uid", BUILTIN_UID)?.ifBlank { BUILTIN_UID } ?: BUILTIN_UID
   }
 
+  /** Tracerfy skip-trace token. Empty until the user pastes one in the app. Never a built-in default. */
+  fun tracerfyKey(context: Context): String {
+    return prefs(context).getString("tracerfyKey", "")?.trim().orEmpty()
+  }
+
+  fun setTracerfyKey(context: Context, key: String) {
+    prefs(context).edit().putString("tracerfyKey", key.trim()).commit()
+  }
+
+  fun tracerfyBatchFile(context: Context) = File(storageContext(context).filesDir, "tracerfy-last-batch.json")
+
   fun businessId(context: Context): String {
     return prefs(context).getString("businessId", DEFAULT_BUSINESS)?.ifBlank { DEFAULT_BUSINESS } ?: DEFAULT_BUSINESS
   }
 
   fun isEnabled(context: Context): Boolean {
     return prefs(context).getString("enabled", "1") != "0"
+  }
+
+  fun markAutoReplySent(context: Context, id: String) {
+    if (id.isBlank()) return
+    val ids = autoReplySentIds(context).toMutableList()
+    if (!ids.contains(id)) ids.add(id)
+    while (ids.size > 40) ids.removeAt(0)
+    prefs(context).edit().putString("autoSentIds", ids.joinToString(",")).apply()
+  }
+
+  fun wasAutoReplySent(context: Context, id: String): Boolean {
+    return autoReplySentIds(context).contains(id)
+  }
+
+  private fun autoReplySentIds(context: Context): List<String> {
+    return prefs(context).getString("autoSentIds", "").orEmpty().split(',').filter { it.isNotBlank() }
   }
 
   fun setEnabled(context: Context, enabled: Boolean) {

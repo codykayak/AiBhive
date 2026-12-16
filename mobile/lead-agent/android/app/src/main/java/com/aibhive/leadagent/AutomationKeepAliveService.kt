@@ -90,6 +90,7 @@ class AutomationKeepAliveService : Service() {
     var lastSync = 0L
     while (!stopLoop) {
       try {
+        LeadAgentApi.flushDueAutoReplies(this)
         val beat = LeadAgentApi.heartbeat(this)
         val action = LeadAgentApi.applyCommand(this, beat)
         if (action == "test") {
@@ -169,6 +170,7 @@ class AutomationKeepAliveService : Service() {
       }
       left -= slice
       try {
+        LeadAgentApi.flushDueAutoReplies(this)
         val beat = LeadAgentApi.heartbeat(this)
         val action = LeadAgentApi.applyCommand(this, beat)
         if (action == "restart" || action == "start" || action == "stop" || action == "test") return
@@ -240,7 +242,14 @@ class AutomationKeepAliveService : Service() {
     fun start(context: Context) {
       val app = context.applicationContext
       if (!LeadAgentApi.hasSmsPermission(app)) return
-      if (running) return
+      if (running) {
+        try {
+          app.startService(Intent(app, AutomationKeepAliveService::class.java))
+        } catch (e: Exception) {
+          LeadAgentStore.log(app, "service wake failed: ${e.javaClass.simpleName}: ${e.message}")
+        }
+        return
+      }
       try {
         val intent = Intent(app, AutomationKeepAliveService::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
