@@ -55,8 +55,19 @@ object AutomationAlarms {
 class AutomationAlarmReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent?) {
     if (!LeadAgentApi.hasSmsPermission(context)) return
-    AutomationKeepAliveService.start(context)
-    AutomationAlarms.scheduleAll(context)
+    val pending = goAsync()
+    val app = context.applicationContext
+    Thread {
+      try {
+        if (intent?.action == "com.aibhive.leadagent.AUTO_REPLY") {
+          LeadAgentApi.flushDueAutoReplies(app)
+        }
+        AutomationKeepAliveService.start(app)
+        AutomationAlarms.scheduleAll(app)
+      } finally {
+        pending.finish()
+      }
+    }.start()
   }
 }
 

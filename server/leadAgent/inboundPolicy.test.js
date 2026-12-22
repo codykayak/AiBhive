@@ -12,6 +12,10 @@ import {
   nextAutoReplyInstant,
   planInboundReply,
   signReply,
+  classifyWithLeadContext,
+  isCarrierBounceText,
+  isInterestedHomeownerReply,
+  isPoliteRejectionText,
 } from './inboundPolicy.js';
 
 const NOON = new Date('2026-12-16T20:00:00.000Z');
@@ -95,6 +99,7 @@ test('unknown numbers need a contact check, then high-confidence real estate or 
   const unsure = plan({
     knownOutreach: false,
     contactsChecked: true,
+    body: 'maybe later',
     classification: { category: 'seller_interested', confidence: 0.4 },
   });
   assert.equal(unsure.category, 'other');
@@ -125,9 +130,14 @@ test('categories send, draft, or skip, and opt-out never replies', () => {
   assert.equal(question.send, false);
   assert.doesNotMatch(question.reply, /https?:\/\//);
 
-  const closed = plan({ classification: { category: 'not_interested', confidence: 0.9 } });
+  const closed = plan({
+    body: 'We own and we are not.',
+    classification: { category: 'not_interested', confidence: 0.9 },
+  });
   assert.equal(closed.closeLead, true);
-  assert.equal(closed.send, true);
+  assert.equal(closed.send, false);
+  assert.equal(closed.stopOutreach, true);
+  assert.equal(closed.closedReason, 'not_interested');
 
   const opt = plan({ body: "don't text me", classification: { category: 'seller_interested', confidence: 0.99 } });
   assert.equal(opt.category, 'opt_out');
@@ -218,4 +228,88 @@ test('auto-reply settings default on and do not read the cold-outreach counter',
   assert.equal(cfg.windowStart, 8);
   assert.equal(cfg.windowEnd, 21);
   assert.equal(getAutoRepliesSentToday({ smsSentByDay: { '2026-12-16': 15 } }, NOON), 0);
+});
+
+test('short Yes/Ya replies to a contacted homeowner are hot leads, not low confidence', () => {
+  for (const body of ['Yes', 'Ya', 'Yeah', 'Maybe', 'Call me']) {
+    assert.equal(isInterestedHomeownerReply(body), true);
+    const ruled = classifyWithLeadContext(body, { knownOutreach: true, lastOutbound: 'interested in selling?' });
+    assert.equal(ruled.category, 'seller_interested');
+    assert.ok(ruled.confidence >= 0.9);
+    const result = plan({ body, classification: { category: 'other', confidence: 0.2 } });
+    assert.equal(result.category, 'seller_interested');
+    assert.equal(result.hot, true);
+    assert.equal(result.stopOutreach, true);
+    assert.equal(result.send, true);
+    assert.equal(result.notify.title, 'Hot seller lead');
+    assert.match(result.reply, /condition|timeline|best time/i);
+  }
+});
+
+test('polite rejections close the property and do not keep texting', () => {
+  assert.equal(isPoliteRejectionText('We own and we are not.'), true);
+  const result = plan({
+    body: 'We own and we are not.',
+    classification: { category: 'other', confidence: 0.2 },
+  });
+  assert.equal(result.category, 'not_interested');
+  assert.equal(result.closeLead, true);
+  assert.equal(result.closedReason, 'not_interested');
+  assert.equal(result.stopOutreach, true);
+  assert.equal(result.send, false);
+  const wrong = plan({ body: 'Wrong number', classification: { category: 'other', confidence: 0.1 } });
+  assert.equal(wrong.closeLead, true);
+  assert.equal(wrong.closedReason, 'wrong_number');
+  assert.equal(wrong.send, false);
+});
+
+test('carrier message-blocking notices are not owner replies', () => {
+  const body = 'Free Msg: Receiver 5419147091 unable to receive message - Message Blocking is active';
+  assert.equal(isCarrierBounceText(body), true);
+  const result = plan({ body, classification: { category: 'seller_interested', confidence: 0.99 } });
+  assert.equal(result.reason, 'carrier_bounce');
+  assert.equal(result.carrierBounce, true);
+  assert.equal(result.send, false);
+  assert.equal(result.hot, false);
+  assert.equal(result.stopOutreach, false);
+});
+
+test('personal unrelated texts stay skipped', () => {
+  const personal = plan({
+    inContacts: true,
+    contactName: 'Mom',
+    knownOutreach: false,
+    body: 'dinner at 7?',
+    classification: { category: 'seller_interested', confidence: 0.99 },
+  });
+  assert.equal(personal.reason, 'personal_contact');
+  assert.equal(personal.send, false);
+  const unrelated = plan({
+    knownOutreach: false,
+    contactsChecked: true,
+    body: 'see you at the game',
+    classification: { category: 'other', confidence: 0.2 },
+  });
+  assert.equal(unrelated.send, false);
+});
+
+test('contacted homeowners saved under a personal name are still handled as leads', () => {
+  const result = plan({
+    inContacts: true,
+    contactName: 'Douglas Shelley',
+    knownOutreach: true,
+    body: 'Yes',
+    classification: { category: 'other', confidence: 0.2 },
+  });
+  assert.equal(result.category, 'seller_interested');
+  assert.equal(result.hot, true);
+  assert.equal(result.send, true);
+});
+
+test('historical SMS sync updates the lead without sending a stale auto-reply', () => {
+  const result = plan({ body: 'Yes', historical: true, classification: { category: 'other', confidence: 0.2 } });
+  assert.equal(result.hot, true);
+  assert.equal(result.stopOutreach, true);
+  assert.equal(result.send, false);
+  assert.equal(result.reason, 'historical_sync');
 });

@@ -34,6 +34,10 @@ type NativeKeepAlive = {
   openAppSettings?: () => void;
   setPermissionReport?: (json: string) => void;
   sendOneOutbound?: () => Promise<{ ok: boolean; reason?: string; http?: number } | boolean>;
+  notificationListenerEnabled?: () => Promise<boolean>;
+  openNotificationListenerSettings?: () => void;
+  permissionSnapshot?: () => Promise<Record<string, string>>;
+  syncSmsHistory?: () => Promise<number>;
 };
 
 export const KeepAlive: NativeKeepAlive | null =

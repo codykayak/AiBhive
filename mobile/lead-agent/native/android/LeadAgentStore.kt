@@ -185,16 +185,73 @@ object LeadAgentStore {
     prefs(context).edit().putString("log", next).apply()
   }
 
-  fun enqueueInbound(context: Context, from: String, body: String) {
+  fun enqueueInbound(context: Context, from: String, body: String, historical: Boolean = false, channel: String = "sms") {
     val p = prefs(context)
     val arr = try {
       org.json.JSONArray(p.getString("inboundQueue", "[]"))
     } catch (_: Exception) {
       org.json.JSONArray()
     }
-    arr.put(org.json.JSONObject().put("from", from).put("body", body).put("at", System.currentTimeMillis()))
-    while (arr.length() > 20) arr.remove(0)
+    arr.put(
+      org.json.JSONObject()
+        .put("from", from)
+        .put("body", body)
+        .put("at", System.currentTimeMillis())
+        .put("historical", historical)
+        .put("channel", channel),
+    )
+    while (arr.length() > 40) arr.remove(0)
     p.edit().putString("inboundQueue", arr.toString()).apply()
+  }
+
+  fun rememberInbound(context: Context, from: String, body: String) {
+    val fp = RcsNotificationParser.fingerprint(from, body)
+    val now = System.currentTimeMillis()
+    val arr = inboundFingerprints(context)
+    val next = org.json.JSONArray()
+    next.put(org.json.JSONObject().put("fp", fp).put("at", now))
+    for (i in 0 until arr.length()) {
+      val row = arr.optJSONObject(i) ?: continue
+      if (row.optString("fp") == fp) continue
+      next.put(row)
+      if (next.length() >= 80) break
+    }
+    prefs(context).edit().putString("inboundFingerprints", next.toString()).apply()
+  }
+
+  fun seenInboundRecently(context: Context, from: String, body: String, windowMs: Long = 120_000L): Boolean {
+    val fp = RcsNotificationParser.fingerprint(from, body)
+    val now = System.currentTimeMillis()
+    val arr = inboundFingerprints(context)
+    for (i in 0 until arr.length()) {
+      val row = arr.optJSONObject(i) ?: continue
+      if (row.optString("fp") == fp && RcsNotificationParser.isDuplicate(row.optLong("at"), now, windowMs)) return true
+    }
+    return false
+  }
+
+  fun seenInboundEver(context: Context, from: String, body: String): Boolean {
+    val fp = RcsNotificationParser.fingerprint(from, body)
+    val arr = inboundFingerprints(context)
+    for (i in 0 until arr.length()) {
+      val row = arr.optJSONObject(i) ?: continue
+      if (row.optString("fp") == fp) return true
+    }
+    return false
+  }
+
+  private fun inboundFingerprints(context: Context): org.json.JSONArray {
+    return try {
+      org.json.JSONArray(prefs(context).getString("inboundFingerprints", "[]"))
+    } catch (_: Exception) {
+      org.json.JSONArray()
+    }
+  }
+
+  fun lastHistorySyncAt(context: Context): Long = prefs(context).getLong("historySyncAt", 0L)
+
+  fun noteHistorySync(context: Context) {
+    prefs(context).edit().putLong("historySyncAt", System.currentTimeMillis()).apply()
   }
 
   fun setPermissionReport(context: Context, json: String) {

@@ -278,10 +278,19 @@ export function sentPatch(lead, toPhone, atIso = new Date().toISOString()) {
   };
 }
 
+export function phoneLookupVariants(phone) {
+  const key = phoneKey(phone);
+  const e164 = key ? normalizePhone(key) : String(phone || '').trim();
+  return [...new Set([e164, key, key ? `1${key}` : '', key ? `+1${key}` : '', String(phone || '').trim()].filter(Boolean))];
+}
+
 /** Lead doc whose primary or any secondary number is `phone` (E.164), or null. */
 export async function findLeadDocByPhone(leadsCol, phone) {
-  let q = await leadsCol.where('phone', '==', phone).limit(1).get();
-  if (!q.empty) return q.docs[0];
-  q = await leadsCol.where('phones', 'array-contains', phone).limit(1).get();
-  return q.empty ? null : q.docs[0];
+  for (const variant of phoneLookupVariants(phone)) {
+    let q = await leadsCol.where('phone', '==', variant).limit(1).get();
+    if (!q.empty) return q.docs[0];
+    q = await leadsCol.where('phones', 'array-contains', variant).limit(1).get();
+    if (!q.empty) return q.docs[0];
+  }
+  return null;
 }

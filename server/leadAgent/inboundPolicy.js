@@ -25,6 +25,7 @@ const CATEGORIES = new Set([
   'opt_out',
   'buyer',
   'job_applicant',
+  'carrier_bounce',
   'other',
 ]);
 
@@ -35,6 +36,7 @@ const TOPICAL = new Set([
   'opt_out',
   'buyer',
   'job_applicant',
+  'carrier_bounce',
 ]);
 
 export function autoReplySettings(business = {}) {
@@ -96,7 +98,84 @@ export function isOptOutText(text) {
   const t = raw.toLowerCase();
   if (!t) return false;
   if (['stop', 'stopall', 'unsubscribe', 'cancel', 'end', 'quit'].includes(t)) return true;
-  return /\b(unsubscribe|stop texting|stop messaging|don'?t text me|do not text me|wrong number|remove me|opt[\s-]?out)\b/i.test(raw);
+  return /\b(unsubscribe|stop texting|stop messaging|don'?t text me|do not text me|do not contact|don'?t contact|remove me|opt[\s-]?out)\b/i.test(raw);
+}
+
+/** Carrier / SMSC bounce notices. These are not homeowner replies. */
+export function isCarrierBounceText(text) {
+  const raw = String(text || '');
+  if (!raw.trim()) return false;
+  return (
+    /message blocking is active/i.test(raw) ||
+    /unable to receive (this )?message/i.test(raw) ||
+    /free msg:\s*receiver/i.test(raw) ||
+    /\b(delivery (failure|failed)|undeliverable|not delivered|message blocked)\b/i.test(raw)
+  );
+}
+
+export function isWrongNumberText(text) {
+  return /\bwrong number\b/i.test(String(text || ''));
+}
+
+export function isPoliteRejectionText(text) {
+  const raw = String(text || '').trim();
+  if (!raw) return false;
+  if (isWrongNumberText(raw)) return true;
+  if (/\b(not interested|no thanks|no thank you|already sold|not selling|stop calling|leave me alone)\b/i.test(raw)) {
+    return true;
+  }
+  // "We own and we are not." / "we are not interested" / "I am not selling"
+  if (/\bwe own\b/i.test(raw) && /\b(not|no)\b/i.test(raw)) return true;
+  if (/\b(we|i) (are|am) not\b/i.test(raw)) return true;
+  if (/^(no|nope|nah)[.!]?$/i.test(raw)) return true;
+  return false;
+}
+
+/**
+ * Short replies to our "do you own / interested in selling?" text.
+ * "Yes" / "Ya" / "Maybe" / "Call me" are interested, not low-confidence noise.
+ */
+export function isInterestedHomeownerReply(text) {
+  const raw = String(text || '').trim();
+  if (!raw) return false;
+  if (/^(yes|ya|yea|yeah|yep|yup|sure|ok|okay|maybe|possibly)([,.!?\s].*)?$/i.test(raw)) return true;
+  if (/\b(tell me more|call me|please call|give me a call|i(?:'m| am) interested|want to sell|interested in selling|make (me )?an offer|what would you (pay|offer)|how much)\b/i.test(raw)) {
+    return /\b(how much|what would you (pay|offer)|make (me )?an offer)\b/i.test(raw) ? false : true;
+  }
+  if (/\b(yes|ya|yeah|yep)\b/i.test(raw) && raw.length <= 40) return true;
+  return false;
+}
+
+export function classifyWithLeadContext(text, { knownOutreach = false, lastOutbound = '' } = {}) {
+  const raw = String(text || '');
+  if (isCarrierBounceText(raw)) {
+    return { category: 'carrier_bounce', confidence: 0.99, gaveTime: false, name: '', email: '', draft: '', closedReason: '' };
+  }
+  if (isOptOutText(raw)) {
+    return { category: 'opt_out', confidence: 0.99, gaveTime: false, name: '', email: '', draft: '', closedReason: '' };
+  }
+  if (knownOutreach && isWrongNumberText(raw)) {
+    return { category: 'not_interested', confidence: 0.95, gaveTime: false, name: '', email: '', draft: '', closedReason: 'wrong_number' };
+  }
+  if (knownOutreach && isPoliteRejectionText(raw)) {
+    return { category: 'not_interested', confidence: 0.93, gaveTime: false, name: '', email: '', draft: '', closedReason: 'not_interested' };
+  }
+  if (/\b(how much|what(?:'s| is) your offer|your (?:price|offer)|what would you pay|cash offer|offer price|make (me )?an offer)\b/i.test(raw)) {
+    return { category: 'seller_question', confidence: 0.86, gaveTime: false, name: '', email: '', draft: '', closedReason: '' };
+  }
+  if (knownOutreach && isInterestedHomeownerReply(raw)) {
+    return {
+      category: 'seller_interested',
+      confidence: 0.92,
+      gaveTime: looksLikeSchedule(raw),
+      name: '',
+      email: '',
+      draft: '',
+      closedReason: '',
+    };
+  }
+  const fallback = keywordClassification(raw);
+  return { ...fallback, closedReason: fallback.category === 'not_interested' ? 'not_interested' : '' };
 }
 
 export function looksLikeSchedule(text) {
@@ -225,7 +304,10 @@ export function keywordClassification(text) {
   if (/\b(how much|what(?:'s| is) your offer|your (?:price|offer)|what would you pay|cash offer|offer price)\b/i.test(raw)) {
     return { category: 'seller_question', confidence: 0.8, gaveTime: false, name: '', email: '', draft: '' };
   }
-  if (/\b(not interested|no thanks|already sold|stop calling)\b/i.test(raw)) {
+  if (isCarrierBounceText(raw)) {
+    return { category: 'carrier_bounce', confidence: 0.99, gaveTime: false, name: '', email: '', draft: '' };
+  }
+  if (isWrongNumberText(raw) || isPoliteRejectionText(raw)) {
     return { category: 'not_interested', confidence: 0.84, gaveTime: false, name: '', email: '', draft: '' };
   }
   if (/\b(want to sell|interested in selling|i(?:'m| am) interested|yes,? (?:i )?(?:want|will) sell)\b/i.test(raw)) {
@@ -248,6 +330,7 @@ export function normalizeClassification(raw, { minConfidence = DEFAULT_MIN_CONFI
     lowConfidence: false,
   };
   if (category === 'opt_out') return { ...base, category: 'opt_out', confidence: Math.max(conf, minConfidence) };
+  if (category === 'carrier_bounce') return { ...base, category: 'carrier_bounce', confidence: Math.max(conf, minConfidence) };
   if (conf < minConfidence || !TOPICAL.has(category)) {
     return { ...base, category: 'other', lowConfidence: conf < minConfidence };
   }
@@ -308,10 +391,12 @@ function replyBody(category, ctx) {
   const name = firstName(ctx.displayName);
   const who = name ? ` ${name}` : '';
   if (category === 'seller_interested') {
-    return signReply(`Thanks${who}, I'd like to talk. What's the best time to call?`);
+    return signReply(
+      `Thanks${who}, I'd like to talk about the property. What's the condition, your timeline, and the best time to call?`,
+    );
   }
   if (category === 'not_interested') {
-    return signReply('Understood, I will close this out. Thank you.');
+    return '';
   }
   if (category === 'buyer') {
     return signReply(`Thanks${who}, you're on the list. I'll send deals as they come.`);
@@ -349,6 +434,8 @@ export function planInboundReply({
   doNotContact = false,
   classification = null,
   jobMatch = null,
+  lastOutbound = '',
+  historical = false,
   settings,
   sentToday = 0,
   sentToContact24h = 0,
@@ -374,6 +461,9 @@ export function planInboundReply({
     hot: false,
     dnc: false,
     closeLead: false,
+    stopOutreach: false,
+    closedReason: '',
+    carrierBounce: false,
     saveBuyer: false,
     saveApplicant: false,
     applied: false,
@@ -384,25 +474,40 @@ export function planInboundReply({
   if (mediaOnly || !text.trim()) return { ...base, reason: 'media_only' };
   if (isGroup) return { ...base, reason: 'group_or_mms' };
   if (isShortCodeAddress(from)) return { ...base, reason: 'short_code' };
+  if (isCarrierBounceText(text)) {
+    return {
+      ...base,
+      category: 'carrier_bounce',
+      confidence: 0.99,
+      decision: 'skipped',
+      reason: 'carrier_bounce',
+      carrierBounce: true,
+    };
+  }
 
   const tagged = Boolean(inContacts && contactNameIsTagged(contactName, cfg.tags));
-  if (inContacts && !tagged) {
+  // Contacted homeowner leads are real-estate conversations even if the number is saved
+  // under a personal name. Untagged personal contacts who were never texted stay skipped.
+  if (inContacts && !tagged && !knownOutreach && !knownBuyer && !knownApplicant) {
     const dnc = Boolean(isOptOutText(text) && (knownOutreach || knownBuyer || knownApplicant));
     return { ...base, reason: 'personal_contact', category: dnc ? 'opt_out' : 'other', dnc, confidence: dnc ? 0.99 : 0 };
   }
 
-  if (doNotContact) return { ...base, reason: 'do_not_contact', category: 'opt_out', dnc: true, confidence: 1 };
+  if (doNotContact) return { ...base, reason: 'do_not_contact', category: 'opt_out', dnc: true, confidence: 1, stopOutreach: true };
 
   const known = Boolean(knownOutreach || knownBuyer || knownApplicant || tagged);
   if (!known && !contactsChecked) return { ...base, reason: 'contacts_not_checked' };
   if (!known && inContacts && !tagged) return { ...base, reason: 'personal_contact' };
 
+  const ruled = classifyWithLeadContext(text, { knownOutreach, lastOutbound });
   let classified = isOptOutText(text)
     ? { category: 'opt_out', confidence: 0.99, name: '', email: '', gaveTime: false, draft: '', lowConfidence: false }
-    : normalizeClassification(classification || { category: 'other', confidence: 0 }, {
-        minConfidence: cfg.minConfidence,
-        needsHighConfidence: !known,
-      });
+    : ruled.category !== 'other'
+      ? { ...ruled, lowConfidence: false }
+      : normalizeClassification(classification || ruled, {
+          minConfidence: cfg.minConfidence,
+          needsHighConfidence: !known,
+        });
 
   const applied = Boolean(jobMatch?.matched);
   const gaveTime = Boolean(classified.gaveTime || (knownApplicant && applied && looksLikeSchedule(text)));
@@ -421,11 +526,19 @@ export function planInboundReply({
     jobApplicationId: jobMatch?.application?.id || '',
   };
 
+  if (classified.category === 'carrier_bounce') {
+    return { ...next, decision: 'skipped', reason: 'carrier_bounce', carrierBounce: true };
+  }
   if (classified.category === 'other') {
-    return { ...next, decision: 'skipped', reason: classified.lowConfidence ? 'low_confidence' : 'not_real_estate_or_job' };
+    return {
+      ...next,
+      decision: 'skipped',
+      reason: classified.lowConfidence ? 'low_confidence' : 'not_real_estate_or_job',
+      stopOutreach: Boolean(knownOutreach),
+    };
   }
   if (classified.category === 'opt_out') {
-    return { ...next, decision: 'skipped', reason: 'opt_out', dnc: true };
+    return { ...next, decision: 'skipped', reason: 'opt_out', dnc: true, stopOutreach: true };
   }
   if (classified.category === 'seller_question') {
     const draft = draftBody(classified);
@@ -435,8 +548,10 @@ export function planInboundReply({
       reason: 'needs_approval',
       reply: draft,
       draft: { to: phone, body: draft },
+      hot: Boolean(knownOutreach),
+      stopOutreach: Boolean(knownOutreach),
       notify: {
-        title: 'Draft to approve',
+        title: knownOutreach ? 'Hot seller lead' : 'Draft to approve',
         body: `${phone} asked about price or terms. Approve or edit before it sends.`,
       },
     };
@@ -449,12 +564,20 @@ export function planInboundReply({
       : null;
   const flagged = {
     ...next,
-    notify,
+    notify: historical ? null : notify,
     hot: classified.category === 'seller_interested',
     closeLead: classified.category === 'not_interested',
+    closedReason: classified.category === 'not_interested' ? classified.closedReason || (isWrongNumberText(text) ? 'wrong_number' : 'not_interested') : '',
+    stopOutreach: Boolean(
+      knownOutreach || classified.category === 'seller_interested' || classified.category === 'not_interested',
+    ),
     saveBuyer: classified.category === 'buyer',
     saveApplicant: classified.category === 'job_applicant',
   };
+  if (classified.category === 'not_interested') {
+    return { ...flagged, decision: 'skipped', reason: 'not_interested', send: false };
+  }
+  if (historical) return { ...flagged, decision: 'skipped', reason: 'historical_sync', send: false };
   if (!cfg.enabled) return { ...flagged, decision: 'skipped', reason: 'auto_replies_off', send: false };
   if (sentToday >= cfg.dailyCap) {
     return { ...flagged, decision: 'skipped', reason: 'auto_reply_daily_cap', send: false };
@@ -464,6 +587,7 @@ export function planInboundReply({
   }
 
   const reply = replyBody(classified.category, { displayName, applied, gaveTime });
+  if (!reply) return { ...flagged, decision: 'skipped', reason: 'no_reply_template', send: false };
   const when = scheduleAutoReply(now, random, cfg.windowStart, cfg.windowEnd);
 
   return {

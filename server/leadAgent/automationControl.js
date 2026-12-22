@@ -60,7 +60,16 @@ function sanitizePermissionReport(raw) {
   }
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const out = {};
-  for (const key of ['SEND_SMS', 'RECEIVE_SMS', 'READ_SMS', 'POST_NOTIFICATIONS', 'denialCount', 'at']) {
+  for (const key of [
+    'SEND_SMS',
+    'RECEIVE_SMS',
+    'READ_SMS',
+    'READ_CONTACTS',
+    'POST_NOTIFICATIONS',
+    'NOTIFICATION_LISTENER',
+    'denialCount',
+    'at',
+  ]) {
     if (value[key] == null) continue;
     out[key] = String(value[key]).slice(0, 40);
   }
