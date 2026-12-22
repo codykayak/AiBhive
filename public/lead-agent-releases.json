@@ -1,12 +1,12 @@
 {
-  "shippedNativeVersion": "1.6.3",
-  "versionCode": 15,
-  "sourceVersion": "1.6.3",
+  "shippedNativeVersion": "1.6.4",
+  "versionCode": 16,
+  "sourceVersion": "1.6.4",
   "appName": "AiBhive Lead Agent",
-  "downloadUrl": "https://firebasestorage.googleapis.com/v0/b/gen-lang-client-0787280773.firebasestorage.app/o/leads%2Flead-agent-apk-1797453552929%2Faibhive-lead-agent.apk?alt=media&token=b590383c-395e-4d92-9480-efcc52992dde",
-  "fullApkUrl": "https://firebasestorage.googleapis.com/v0/b/gen-lang-client-0787280773.firebasestorage.app/o/leads%2Flead-agent-apk-1797453552929%2Faibhive-lead-agent.apk?alt=media&token=b590383c-395e-4d92-9480-efcc52992dde",
-  "releaseNotes": "1.6.3 (versionCode 15) — Start Process turns server automation on and shows the real send result. Inbound auto-replies only for real-estate and job texts, with buyers, applicants, and a link to aibhive.com/jobs when someone has not applied.",
-  "publishedAt": "2026-12-16T20:39:18.724Z",
-  "firebaseApkUrl": "https://firebasestorage.googleapis.com/v0/b/gen-lang-client-0787280773.firebasestorage.app/o/leads%2Flead-agent-apk-1797453552929%2Faibhive-lead-agent.apk?alt=media&token=b590383c-395e-4d92-9480-efcc52992dde",
-  "firebaseGzUrl": "https://firebasestorage.googleapis.com/v0/b/gen-lang-client-0787280773.firebasestorage.app/o/leads%2Flead-agent-apk-1797453552929%2Faibhive-lead-agent.apk.gz?alt=media&token=085cb758-5e3e-498e-87bd-9fa680d2675f"
+  "downloadUrl": "https://firebasestorage.googleapis.com/v0/b/gen-lang-client-0787280773.firebasestorage.app/o/leads%2Flead-agent-apk-1797965221100%2Faibhive-lead-agent.apk?alt=media&token=90b327f1-2455-40ce-8c29-d9008bd36d16",
+  "fullApkUrl": "https://firebasestorage.googleapis.com/v0/b/gen-lang-client-0787280773.firebasestorage.app/o/leads%2Flead-agent-apk-1797965221100%2Faibhive-lead-agent.apk?alt=media&token=90b327f1-2455-40ce-8c29-d9008bd36d16",
+  "releaseNotes": "1.6.4 (versionCode 16) — Start Process turns server automation on and shows the real send result. Inbound auto-replies only for real-estate and job texts, with buyers, applicants, and a link to aibhive.com/jobs when someone has not applied.",
+  "publishedAt": "2026-12-22T18:47:07.636Z",
+  "firebaseApkUrl": "https://firebasestorage.googleapis.com/v0/b/gen-lang-client-0787280773.firebasestorage.app/o/leads%2Flead-agent-apk-1797965221100%2Faibhive-lead-agent.apk?alt=media&token=90b327f1-2455-40ce-8c29-d9008bd36d16",
+  "firebaseGzUrl": "https://firebasestorage.googleapis.com/v0/b/gen-lang-client-0787280773.firebasestorage.app/o/leads%2Flead-agent-apk-1797965221100%2Faibhive-lead-agent.apk.gz?alt=media&token=2bba7a4a-2920-40ac-8996-d6984421b32b"
 }
