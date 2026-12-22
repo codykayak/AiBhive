@@ -14,6 +14,7 @@ import {
   setDeviceUid,
 } from '../../lib/storage';
 import type { Business } from '../../lib/types';
+import { ReplyCaptureBanner } from '../../lib/ReplyCaptureBanner';
 
 export default function SettingsScreen() {
   const { active, updateBusiness, addBusiness, workspace, signInWithGoogle, signOutGoogle, refresh } = useApp();
@@ -171,8 +172,10 @@ export default function SettingsScreen() {
       <Text style={styles.hint}>
         Replies only to people this phone already texted, saved buyers and applicants, or unknown numbers that are
         clearly about real estate or a job. Contacts are skipped unless the name includes Buyer, Seller, Lead, Agent,
-        or Caller. Default on. Not counted against the cold-text cap.
+        or Caller. A contacted homeowner is still handled even if saved under a personal name. Default on. Not counted
+        against the cold-text cap.
       </Text>
+      <ReplyCaptureBanner />
       <Text style={styles.label}>Auto-reply cap per day</Text>
       <TextInput style={styles.input} keyboardType="number-pad" value={autoCap} onChangeText={setAutoCap} />
       <Text style={styles.label}>Contact tags that may be auto-replied</Text>

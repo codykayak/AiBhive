@@ -11,6 +11,7 @@ import { sendNextLeadNow, startAutomation } from '../lib/automationRunner';
 import { businessZone } from '../lib/localAutomation';
 import { describeOutboundReason, fetchAutomationStatus, startServerAutomation } from '../lib/api';
 import { requestAutoReplyPermissions } from '../lib/permissions';
+import { ReplyCaptureBanner } from '../lib/ReplyCaptureBanner';
 
 type ProcessPhase = 'idle' | 'starting' | 'running' | 'error';
 
@@ -227,6 +228,8 @@ export default function MacroreiStart() {
         {permissionNote ? <Text style={styles.detail}>{permissionNote}</Text> : null}
         {error ? <Text style={styles.error}>{error}</Text> : null}
       </View>
+
+      <ReplyCaptureBanner />
 
       <Pressable
         style={({ pressed }) => [styles.primaryBtn, pressed && styles.primaryBtnPressed, phase === 'starting' && styles.disabled]}

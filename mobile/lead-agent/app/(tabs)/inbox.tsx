@@ -3,6 +3,7 @@ import { useFocusEffect } from 'expo-router';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { approveInboundDraft, fetchInboundDrafts, fetchInboundLog } from '../../lib/api';
 import { useApp } from '../../lib/context';
+import { ReplyCaptureBanner } from '../../lib/ReplyCaptureBanner';
 
 type LogRow = {
   id: string;
@@ -72,6 +73,7 @@ export default function InboxScreen() {
   return (
     <ScrollView contentContainerStyle={styles.container}>
       <Text style={styles.title}>Inbound replies</Text>
+      <ReplyCaptureBanner />
       <Text style={styles.hint}>{status}</Text>
       <Pressable style={styles.button} onPress={() => void load()}>
         <Text style={styles.buttonText}>Refresh</Text>

@@ -35,8 +35,9 @@ export default function DialerScreen() {
 
   useEffect(() => {
     if (!active) return;
-    return subscribeInbound(async ({ from, body }) => {
+    return subscribeInbound(async ({ from, body, handled }) => {
       setStatus(`Inbound from ${from}`);
+      if (handled) return;
       try {
         const lead = leads.find((l) => normalizePhone(l.phone) === normalizePhone(from));
         const res = await postInbound(active.id, from, body, lead?.id);

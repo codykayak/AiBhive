@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 import { classifyInboundText } from './inboundClassify.js';
 import { invalidateBusiness } from './readCache.js';
-import { findLeadDocByPhone, leadPhoneEntries, phoneKey as queuePhoneKey } from './phoneQueue.js';
+import { findLeadDocByPhone, hasPendingPhones, leadPhoneEntries, phoneKey as queuePhoneKey } from './phoneQueue.js';
 import { todayKey } from './automation.js';
 import {
   LAUREN_BUYER_ID,
@@ -26,6 +26,7 @@ const GATE_REASONS = new Set([
   'personal_contact',
   'do_not_contact',
   'contacts_not_checked',
+  'carrier_bounce',
 ]);
 
 function businessRef(db, uid, businessId) {
@@ -126,6 +127,57 @@ function dncPhoneInfo(lead) {
   return info;
 }
 
+function bouncePhoneInfo(lead, phone) {
+  const info = { ...(lead?.phoneInfo || {}) };
+  const key = queuePhoneKey(phone);
+  if (key) {
+    info[key] = { ...(info[key] || {}), blocked: true, failed: true, blockReason: 'carrier_block' };
+  }
+  return info;
+}
+
+function inboundFingerprint(from, body) {
+  return `${queuePhoneKey(from) || String(from || '').trim()}|${String(body || '').trim().toLowerCase().slice(0, 160)}`;
+}
+
+async function recentDuplicateInbound(db, uid, businessId, from, body, now) {
+  const fingerprint = inboundFingerprint(from, body);
+  try {
+    const snap = await businessRef(db, uid, businessId).collection('inboundLog').orderBy('at', 'desc').limit(25).get();
+    const cutoff = now.getTime() - 3 * 60 * 1000;
+    for (const doc of snap.docs) {
+      const row = doc.data() || {};
+      const at = row.at?.toDate ? row.at.toDate().getTime() : Date.parse(row.at || '') || 0;
+      if (at && at < cutoff) continue;
+      if (inboundFingerprint(row.from, row.body) === fingerprint) return true;
+    }
+  } catch (err) {
+    console.warn('[inbound] duplicate check failed', err?.message || err);
+  }
+  return false;
+}
+
+async function lastOutboundBody(leadDoc) {
+  if (!leadDoc) return '';
+  try {
+    const snap = await leadDoc.ref.collection('messages').limit(40).get();
+    let latest = '';
+    let latestAt = 0;
+    for (const doc of snap.docs) {
+      const row = doc.data() || {};
+      if (row.direction !== 'outbound') continue;
+      const at = row.at?.toDate ? row.at.toDate().getTime() : Date.parse(row.at || '') || 0;
+      if (at >= latestAt) {
+        latestAt = at;
+        latest = String(row.body || '');
+      }
+    }
+    return latest;
+  } catch {
+    return '';
+  }
+}
+
 async function sentToContact24h(db, uid, businessId, phone, now) {
   const key = phoneKey(phone);
   if (!key) return 0;
@@ -173,6 +225,20 @@ export async function handleCategorizedInbound(db, uid, businessId, business, pa
   const phone = normalizeE164(from);
   const settings = autoReplySettings(business || {});
   const now = new Date();
+  const historical = Boolean(payload.historical);
+
+  if (phone && body.trim() && (await recentDuplicateInbound(db, uid, businessId, phone, body, now))) {
+    return {
+      ok: true,
+      duplicate: true,
+      decision: 'skipped',
+      reason: 'duplicate',
+      reply: null,
+      scheduled: null,
+      draft: null,
+      notify: null,
+    };
+  }
 
   let leadDoc = null;
   let lead = null;
@@ -185,6 +251,7 @@ export async function handleCategorizedInbound(db, uid, businessId, business, pa
     const out = await leadDoc.ref.collection('messages').where('direction', '==', 'outbound').limit(1).get();
     outboundExists = !out.empty;
   }
+  const lastOutbound = leadDoc ? await lastOutboundBody(leadDoc) : '';
   const buyerDoc = phone ? await findByPhone(buyersRef(db, uid, businessId), phone) : null;
   const applicantDoc = phone ? await findByPhone(applicantsRef(db, uid, businessId), phone) : null;
   const buyer = buyerDoc ? buyerDoc.data() : null;
@@ -204,6 +271,8 @@ export async function handleCategorizedInbound(db, uid, businessId, business, pa
     knownBuyer: Boolean(buyerDoc),
     knownApplicant: Boolean(applicantDoc),
     doNotContact,
+    lastOutbound,
+    historical,
     settings,
     sentToday: getAutoRepliesSentToday(business, now),
     sentToContact24h: phone ? await sentToContact24h(db, uid, businessId, phone, now) : 0,
@@ -212,8 +281,8 @@ export async function handleCategorizedInbound(db, uid, businessId, business, pa
 
   const preliminary = planInboundReply(ctx);
   let plan = preliminary;
-  if (!GATE_REASONS.has(preliminary.reason) && preliminary.reason !== 'opt_out') {
-    const classification = await classifyInboundText(body);
+  if (!GATE_REASONS.has(preliminary.reason) && preliminary.reason !== 'opt_out' && preliminary.reason !== 'not_interested') {
+    const classification = await classifyInboundText(body, { knownOutreach, lastOutbound });
     let jobMatch = { matched: false, via: null, application: null };
     const maybeJob = classification?.category === 'job_applicant' || Boolean(applicantDoc);
     if (maybeJob) {
@@ -242,12 +311,32 @@ export async function handleCategorizedInbound(db, uid, businessId, business, pa
     contactName: clip(payload.contactName, 120),
     hot: Boolean(plan.hot),
     applied: Boolean(plan.applied),
+    historical,
+    channel: String(payload.channel || ''),
     at: FieldValue.serverTimestamp(),
   };
   await logRef.set(log);
 
   let leadId = lead?.id || null;
-  if (plan.dnc || plan.hot || plan.closeLead || (plan.send && knownOutreach)) {
+  if (plan.carrierBounce && leadId && phone) {
+    const nextInfo = bouncePhoneInfo(lead || { phone }, phone);
+    const pending = hasPendingPhones({ ...(lead || {}), phoneInfo: nextInfo, status: lead?.status || 'texted' });
+    await leadsRef(db, uid, businessId).doc(leadId).set(
+      {
+        phoneInfo: nextInfo,
+        hasPendingPhones: pending,
+        updatedAt: FieldValue.serverTimestamp(),
+      },
+      { merge: true },
+    );
+    await leadsRef(db, uid, businessId).doc(leadId).collection('messages').add({
+      direction: 'inbound',
+      body: body.slice(0, 1000),
+      at: FieldValue.serverTimestamp(),
+      category: 'carrier_bounce',
+      decision: 'skipped',
+    });
+  } else if (plan.dnc || plan.hot || plan.closeLead || plan.stopOutreach || (plan.send && knownOutreach) || (knownOutreach && plan.reason !== 'personal_contact')) {
     const patch = {
       updatedAt: FieldValue.serverTimestamp(),
       lastContactAt: FieldValue.serverTimestamp(),
@@ -263,11 +352,16 @@ export async function handleCategorizedInbound(db, uid, businessId, business, pa
         phoneInfo: dncPhoneInfo(lead || { phone }),
       });
     } else if (plan.hot) {
-      Object.assign(patch, { status: 'replied', hot: true, needsHuman: true });
+      Object.assign(patch, { status: 'replied', hot: true, needsHuman: true, agentPaused: true });
     } else if (plan.closeLead) {
-      Object.assign(patch, { status: 'dead', agentPaused: true, closedReason: 'not_interested' });
+      Object.assign(patch, {
+        status: 'dead',
+        agentPaused: true,
+        closedReason: plan.closedReason || 'not_interested',
+      });
     } else {
       patch.status = 'replied';
+      patch.agentPaused = true;
     }
     if (!leadId && (plan.dnc || plan.hot || plan.closeLead) && phone) {
       leadId = randomUUID();

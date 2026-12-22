@@ -87,6 +87,36 @@ object LeadAgentApi {
     return context.checkSelfPermission(Manifest.permission.SEND_SMS) == PackageManager.PERMISSION_GRANTED
   }
 
+  fun granted(context: Context, permission: String): String {
+    return if (context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED) "granted" else "denied"
+  }
+
+  fun notificationListenerEnabled(context: Context): Boolean {
+    val enabled = android.provider.Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners").orEmpty()
+    return enabled.split(':').any { it.contains(context.packageName) }
+  }
+
+  fun livePermissionReport(context: Context): JSONObject {
+    val report = JSONObject()
+      .put("SEND_SMS", granted(context, Manifest.permission.SEND_SMS))
+      .put("RECEIVE_SMS", granted(context, Manifest.permission.RECEIVE_SMS))
+      .put("READ_SMS", granted(context, Manifest.permission.READ_SMS))
+      .put("READ_CONTACTS", granted(context, Manifest.permission.READ_CONTACTS))
+      .put("POST_NOTIFICATIONS", if (android.os.Build.VERSION.SDK_INT < 33) "granted" else granted(context, Manifest.permission.POST_NOTIFICATIONS))
+      .put("NOTIFICATION_LISTENER", if (notificationListenerEnabled(context)) "granted" else "denied")
+      .put("at", isoUtc(System.currentTimeMillis()))
+    val saved = LeadAgentStore.permissionReport(context)
+    if (saved.startsWith("{")) {
+      try {
+        val prev = JSONObject(saved)
+        if (prev.has("denialCount")) report.put("denialCount", prev.opt("denialCount"))
+      } catch (_: Exception) {
+        /* keep live flags */
+      }
+    }
+    return report
+  }
+
   fun refreshCache(context: Context) {
     val id = LeadAgentStore.businessId(context)
     try {
@@ -132,16 +162,7 @@ object LeadAgentApi {
       body.put("commandResult", commandResult ?: "acked")
       if (!commandError.isNullOrBlank()) body.put("commandError", commandError.take(300))
     }
-    val report = LeadAgentStore.permissionReport(context)
-    if (report.startsWith("{")) {
-      try {
-        body.put("permissions", JSONObject(report))
-      } catch (_: Exception) {
-        body.put("permissions", JSONObject().put("SEND_SMS", if (hasSmsPermission(context)) "granted" else "denied"))
-      }
-    } else {
-      body.put("permissions", JSONObject().put("SEND_SMS", if (hasSmsPermission(context)) "granted" else "denied"))
-    }
+    body.put("permissions", livePermissionReport(context))
     val cached = cachedBeat(context)
     val res = try {
       post(context, "/api/lead-agent/businesses/$id/automation/heartbeat", body)
@@ -275,7 +296,14 @@ object LeadAgentApi {
     val keep = JSONArray()
     for (i in 0 until queued.length()) {
       val row = queued.optJSONObject(i) ?: continue
-      val ok = forwardInbound(context, row.optString("from"), row.optString("body"), enqueueOnFailure = false)
+      val ok = forwardInbound(
+        context,
+        row.optString("from"),
+        row.optString("body"),
+        enqueueOnFailure = false,
+        historical = row.optBoolean("historical"),
+        channel = row.optString("channel").ifBlank { "sms" },
+      )
       if (!ok) keep.put(row)
     }
     if (keep.length() > 0) {
@@ -290,6 +318,8 @@ object LeadAgentApi {
     enqueueOnFailure: Boolean = true,
     mediaOnly: Boolean = false,
     isGroup: Boolean = false,
+    historical: Boolean = false,
+    channel: String = "sms",
   ): Boolean {
     if (from.isBlank() || (body.isBlank() && !mediaOnly)) return true
     val id = LeadAgentStore.businessId(context)
@@ -302,17 +332,19 @@ object LeadAgentApi {
       .put("contactsChecked", contact.checked)
       .put("inContacts", contact.inContacts)
       .put("contactName", contact.name)
+      .put("historical", historical)
+      .put("channel", channel)
     return try {
       val res = post(context, "/api/lead-agent/businesses/$id/inbound", payload)
       if (res.optInt("_http") !in 200..299) {
-        if (enqueueOnFailure) LeadAgentStore.enqueueInbound(context, from, body)
+        if (enqueueOnFailure) LeadAgentStore.enqueueInbound(context, from, body, historical = historical, channel = channel)
         false
       } else {
-        val notify = res.optJSONObject("notify")
+        val notify = if (historical) null else res.optJSONObject("notify")
         if (notify != null) {
           AutoReplyNotifier.showNotice(context, notify.optString("title"), notify.optString("body"))
         }
-        val draft = res.optJSONObject("draft")
+        val draft = if (historical) null else res.optJSONObject("draft")
         if (draft != null) {
           AutoReplyNotifier.showDraft(context, draft.optString("id"), draft.optString("to"), draft.optString("body"))
         }
@@ -323,7 +355,7 @@ object LeadAgentApi {
         true
       }
     } catch (_: Exception) {
-      if (enqueueOnFailure) LeadAgentStore.enqueueInbound(context, from, body)
+      if (enqueueOnFailure) LeadAgentStore.enqueueInbound(context, from, body, historical = historical, channel = channel)
       false
     }
   }

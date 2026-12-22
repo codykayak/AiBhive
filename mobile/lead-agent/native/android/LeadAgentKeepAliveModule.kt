@@ -143,6 +143,40 @@ class LeadAgentKeepAliveModule(private val reactContext: ReactApplicationContext
     launch(intent)
   }
 
+  @ReactMethod
+  fun notificationListenerEnabled(promise: Promise) {
+    promise.resolve(LeadAgentApi.notificationListenerEnabled(reactContext))
+  }
+
+  @ReactMethod
+  fun openNotificationListenerSettings() {
+    launch(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+  }
+
+  @ReactMethod
+  fun permissionSnapshot(promise: Promise) {
+    val live = LeadAgentApi.livePermissionReport(reactContext)
+    val map = Arguments.createMap()
+    val keys = live.keys()
+    while (keys.hasNext()) {
+      val key = keys.next()
+      map.putString(key, live.optString(key))
+    }
+    promise.resolve(map)
+  }
+
+  @ReactMethod
+  fun syncSmsHistory(promise: Promise) {
+    Thread {
+      try {
+        val n = SmsHistorySync.sync(reactContext)
+        promise.resolve(n)
+      } catch (e: Exception) {
+        promise.reject("SMS_HISTORY", e.message, e)
+      }
+    }.start()
+  }
+
   private fun launch(intent: Intent) {
     try {
       val activity = reactContext.currentActivity

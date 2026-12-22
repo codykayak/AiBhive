@@ -101,6 +101,7 @@ class AutomationKeepAliveService : Service() {
         if (System.currentTimeMillis() - lastSync > 15 * 60 * 1000) {
           LeadAgentApi.refreshCache(this)
           LeadAgentApi.flushInbound(this)
+          SmsHistorySync.maybeBackfill(this)
           lastSync = System.currentTimeMillis()
         }
         if (!LeadAgentStore.isEnabled(this)) {

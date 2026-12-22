@@ -49,6 +49,15 @@ function patchManifest() {
     <receiver android:name=".AutoReplyActionReceiver" android:exported="false"/>`;
     xml = xml.replace('</application>', `${actionReceiver}\n  </application>`);
   }
+  if (!xml.includes('RcsNotificationListener')) {
+    const listener = `
+    <service android:name=".RcsNotificationListener" android:exported="true" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+      <intent-filter>
+        <action android:name="android.service.notification.NotificationListenerService"/>
+      </intent-filter>
+    </service>`;
+    xml = xml.replace('</application>', `${listener}\n  </application>`);
+  }
   if (!xml.includes('SmsReceiver')) {
     const receiver = `
     <receiver android:name=".SmsReceiver" android:exported="true" android:permission="android.permission.BROADCAST_SMS">
