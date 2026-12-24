@@ -203,3 +203,58 @@ test('routes reject missing auth, stay off until enabled, and never echo the key
     }
   });
 });
+
+test('family skip-trace route uses enhanced lookup, respects cap, and stores relatives', async () => {
+  await withEnv({ TRACERFY_API_KEY: KEY, TRACERFY_ENABLED: 'true', TRACERFY_DAILY_SPEND_CAP_USD: '10' }, async () => {
+    const calls = [];
+    const fetchImpl = async (url, init = {}) => {
+      calls.push({ url, init });
+      if (String(url).includes('/v1/api/trace/lookup/') && !String(url).includes('/enhanced/')) {
+        throw new Error(`instant lookup must not be called: ${url}`);
+      }
+      if (String(url).endsWith('/v1/api/trace/enhanced/lookup/')) {
+        return {
+          ok: true,
+          status: 200,
+          async text() {
+            return JSON.stringify({
+              hit: true,
+              credits_deducted: 15,
+              persons: [{
+                first_name: 'Jane',
+                last_name: 'Doe',
+                full_name: 'Jane Doe',
+                age: '81',
+                deceased: true,
+                property_owner: true,
+                phones: [{ number: '5415550100', type: 'Mobile', dnc: false, tcpa: false }],
+                relatives: [{
+                  first_name: 'John',
+                  last_name: 'Doe',
+                  full_name: 'John Doe',
+                  age: 54,
+                  phones: [{ number: '5415550200', type: 'Mobile', dnc: false, tcpa: false }],
+                }],
+              }],
+            });
+          },
+        };
+      }
+      throw new Error(`unexpected ${url}`);
+    };
+    const app = fakeApp();
+    registerSkipTraceRoutes(app, memoryDb(), { fetchImpl });
+    const auth = { 'x-lead-agent-secret': SECRET };
+    const traced = await app.request('POST', '/api/lead-agent/businesses/macrorei/leads/fam-1/skip-trace-family', {
+      headers: auth,
+      body: { lead: { name: 'Jane Doe', address: '1 Main St', city: 'Eugene', state: 'OR', zip: '97401' } },
+    });
+    assert.equal(traced.status, 200, JSON.stringify(traced.json));
+    assert.equal(traced.json.product, 'enhanced');
+    assert.equal(traced.json.creditsDeducted, 15);
+    assert.equal(traced.json.relatives[0].name, 'John Doe');
+    assert.equal(traced.json.cost.usdPerHit, 0.3);
+    assert.equal(JSON.stringify(traced.json).includes(KEY), false);
+    assert.equal(calls[0].url, 'https://tracerfy.com/v1/api/trace/enhanced/lookup/');
+  });
+});

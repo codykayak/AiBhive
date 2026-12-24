@@ -1,2 +1,11 @@
-export const AMBER = '#F5A623';
-export const INK = '#0a0a0a';
+export const AMBER = '#F59E0B';
+export const GOLD = '#FBBF24';
+export const INK = '#020617';
+export const CHARCOAL = '#0F172A';
+export const CARD = '#111827';
+export const LINE = 'rgba(245, 158, 11, 0.28)';
+export const MUTED = '#94A3B8';
+export const TEXT = '#E2E8F0';
+export const WHITE = '#FFFFFF';
+export const DANGER = '#FECACA';
+export const OK = '#86EFAC';

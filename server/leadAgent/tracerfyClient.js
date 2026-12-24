@@ -56,6 +56,48 @@ export async function traceLookup() {
   throw err;
 }
 
+/**
+ * Enhanced Trace Lookup — 15 credits ($0.30) per hit, $0 on miss.
+ * Used only for Find Family / Relatives. Never used for the default 2¢ skip trace.
+ */
+export async function enhancedLookup(record, { apiKey, fetchImpl } = {}) {
+  const key = String(apiKey || '').trim();
+  if (!key) {
+    const err = new Error(BLOCKED_MESSAGE);
+    err.status = 503;
+    err.code = 'NOT_CONFIGURED';
+    throw err;
+  }
+  if (typeof fetchImpl !== 'function') {
+    const err = new Error(BLOCKED_MESSAGE);
+    err.status = 503;
+    throw err;
+  }
+  const url = `${TRACERFY_ORIGIN}${ENHANCED_PATH}`;
+  let res;
+  try {
+    res = await fetchImpl(url, {
+      method: 'POST',
+      headers: { ...authHeaders(key), 'Content-Type': 'application/json' },
+      body: JSON.stringify(record),
+    });
+  } catch (e) {
+    const err = new Error(safeMessage(e, key));
+    err.status = 502;
+    err.code = 'NETWORK';
+    throw err;
+  }
+  const json = redactSecrets(await readJson(res), key);
+  if (!res.ok) {
+    const detail = json?.error || json?.detail || `Family skip trace failed (HTTP ${res.status})`;
+    const err = new Error(typeof detail === 'string' ? redactSecrets(detail, key) : 'Family skip trace failed');
+    err.status = res.status;
+    err.code = res.status === 402 ? 'NO_CREDITS' : 'TRACERFY';
+    throw err;
+  }
+  return json && typeof json === 'object' ? json : { hit: false, credits_deducted: 0, persons: [] };
+}
+
 function authHeaders(apiKey) {
   return { Authorization: `Bearer ${apiKey}`, Accept: 'application/json' };
 }

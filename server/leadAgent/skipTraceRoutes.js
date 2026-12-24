@@ -15,6 +15,7 @@ import {
   tracerfyConfig,
   USD_PER_CREDIT,
 } from './skipTrace.js';
+import { executeFamilyTrace, familyCostPreview } from './familyTrace.js';
 
 const ID_RE = /^[A-Za-z0-9_.:-]{1,80}$/;
 const MAX_IDS = 50;
@@ -213,6 +214,63 @@ export function registerSkipTraceRoutes(app, db, { fetchImpl } = {}) {
     const id = String(req.params.leadId || '').trim();
     if (!ID_RE.test(id)) return res.status(400).json({ error: 'Invalid lead id' });
     return runForIds(req, res, db, user, [id], fetchFn);
+  });
+
+  app.post('/api/lead-agent/businesses/:businessId/leads/:leadId/skip-trace-family', async (req, res) => {
+    const user = await requireUser(req, res, db, 'editor');
+    if (!user) return;
+    const id = String(req.params.leadId || '').trim();
+    if (!ID_RE.test(id)) return res.status(400).json({ error: 'Invalid lead id' });
+    const cfg = tracerfyConfig();
+    if (!cfg.configured) return res.status(503).json({ error: 'skip tracing not configured', cost: familyCostPreview() });
+    if (!cfg.enabledFlag) {
+      return res.status(403).json({
+        error: 'Skip tracing is turned off until TRACERFY_ENABLED is set to true.',
+        code: 'TRACERFY_DISABLED',
+        cost: familyCostPreview(),
+      });
+    }
+    const seed = req.body?.lead || null;
+    const loaded = await loadOne(db, user.workspaceUid, req.params.businessId, id, seed);
+    if (loaded.error) return res.status(400).json({ error: loaded.error });
+    if (loaded.missing) return res.status(404).json({ error: 'Lead not found' });
+    const business = await loadCachedBusiness(db, user.workspaceUid, req.params.businessId);
+    const day = todayKey(business);
+    const spend = await readSpend(db, user.workspaceUid, req.params.businessId);
+    const outcome = await executeFamilyTrace(loaded.lead, { fetchImpl: fetchFn, spend, dayKey: day });
+    if (outcome.patch) {
+      await leadsCol(db, user.workspaceUid, req.params.businessId).doc(id).set(
+        { ...outcome.patch, updatedAt: FieldValue.serverTimestamp() },
+        { merge: true },
+      );
+    }
+    let totals = spend;
+    if (outcome.creditsDeducted > 0) {
+      totals = applySpend(spend, { dayKey: day, credits: outcome.creditsDeducted, usd: outcome.usd });
+      await spendRef(db, user.workspaceUid, req.params.businessId).set(
+        { ...totals, updatedAt: FieldValue.serverTimestamp() },
+        { merge: true },
+      );
+    }
+    invalidateBusiness(user.workspaceUid, req.params.businessId);
+    const body = {
+      ok: Boolean(outcome.ok),
+      hit: Boolean(outcome.hit),
+      creditsDeducted: Number(outcome.creditsDeducted || 0),
+      spentTodayUsd: roundUsd(Number(totals.spendByDay?.[day]?.usd || 0)),
+      dailySpendCapUsd: cfg.dailySpendCapUsd,
+      relatives: outcome.relatives || [],
+      deceased: Boolean(outcome.deceased),
+      ownerAge: outcome.ownerAge ?? null,
+      linkedAddresses: outcome.linkedAddresses || [],
+      phones: outcome.phones || [],
+      emails: outcome.emails || [],
+      cost: familyCostPreview(),
+      product: 'enhanced',
+    };
+    if (outcome.error) body.error = outcome.error;
+    if (outcome.skipped) body.skipped = outcome.skipped;
+    return res.status(outcome.status || 200).json(body);
   });
 }
 

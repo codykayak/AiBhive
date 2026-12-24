@@ -1,6 +1,7 @@
 import { useCallback, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useFocusEffect } from 'expo-router';
+import { AMBER, CARD, INK, LINE, MUTED, TEXT } from './brand';
 import { KeepAlive } from './keepAlive';
 import { requestOptionalPermission } from './permissions';
 
@@ -56,15 +57,13 @@ export function ReplyCaptureBanner() {
 
   return (
     <View style={styles.card}>
-      <Text style={styles.title}>Homeowner reply capture</Text>
+      <Text style={styles.title}>SMS, RCS, and contacts access</Text>
       <Text style={styles.body}>
-        SMS replies use Receive SMS. RCS chats in Google Messages or Samsung Messages need Notification access.
-        Missed SMS replies can be pulled from this phone’s inbox.
+        Auto-replies need Receive SMS. Google/Samsung RCS chats need Notification access. Contacts keep personal friends from getting investor replies.
       </Text>
       <Text style={styles.meta}>
         Send {flag(snapshot, 'SEND_SMS')} · Receive {flag(snapshot, 'RECEIVE_SMS')} · Read {flag(snapshot, 'READ_SMS')} ·
-        Contacts {flag(snapshot, 'READ_CONTACTS')} · Alerts {flag(snapshot, 'POST_NOTIFICATIONS')} · RCS{' '}
-        {listenerOn ? 'on' : 'needed'}
+        Contacts {flag(snapshot, 'READ_CONTACTS')} · Alerts {flag(snapshot, 'POST_NOTIFICATIONS')} · RCS {listenerOn ? 'on' : 'needed'}
       </Text>
       {!listenerOn ? (
         <Pressable style={styles.button} onPress={grantListener}>
@@ -95,13 +94,13 @@ export function ReplyCaptureBanner() {
 }
 
 const styles = StyleSheet.create({
-  card: { borderWidth: 1, borderColor: '#e2e8f0', borderRadius: 12, padding: 12, marginTop: 12, backgroundColor: '#f8fafc' },
-  title: { fontWeight: '800', fontSize: 16, color: '#0f172a' },
-  body: { marginTop: 6, color: '#475569', lineHeight: 20 },
-  meta: { marginTop: 8, color: '#334155', fontSize: 12 },
-  button: { marginTop: 10, backgroundColor: '#1e4d2b', borderRadius: 8, padding: 10, alignItems: 'center' },
-  buttonText: { color: '#fff', fontWeight: '700' },
-  secondary: { marginTop: 8, borderWidth: 1, borderColor: '#cbd5e1', borderRadius: 8, padding: 10, alignItems: 'center' },
-  secondaryText: { color: '#0f172a', fontWeight: '700' },
-  note: { marginTop: 8, color: '#1e4d2b' },
+  card: { borderWidth: 1, borderColor: LINE, borderRadius: 12, padding: 12, marginTop: 12, backgroundColor: CARD },
+  title: { fontWeight: '800', fontSize: 16, color: '#fff' },
+  body: { marginTop: 6, color: TEXT, lineHeight: 20 },
+  meta: { marginTop: 8, color: MUTED, fontSize: 12 },
+  button: { marginTop: 10, backgroundColor: AMBER, borderRadius: 8, padding: 10, alignItems: 'center' },
+  buttonText: { color: INK, fontWeight: '700' },
+  secondary: { marginTop: 8, borderWidth: 1, borderColor: LINE, borderRadius: 8, padding: 10, alignItems: 'center' },
+  secondaryText: { color: TEXT, fontWeight: '700' },
+  note: { marginTop: 8, color: AMBER },
 });

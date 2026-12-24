@@ -1,16 +1,16 @@
 {
   "expo": {
-    "name": "AiBhive Lead Agent",
+    "name": "AiBhive",
     "slug": "lead-agent",
-    "version": "1.6.4",
+    "version": "1.7.0",
     "orientation": "portrait",
     "scheme": "leadagent",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "dark",
     "icon": "./assets/icon.png",
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#1e4d2b"
+      "backgroundColor": "#020617"
     },
     "ios": {
       "bundleIdentifier": "com.aibhive.leadagent",
@@ -25,10 +25,10 @@
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#1e4d2b"
+        "backgroundColor": "#020617"
       },
       "package": "com.aibhive.leadagent",
-      "versionCode": 16,
+      "versionCode": 17,
       "permissions": [
         "SEND_SMS",
         "RECEIVE_SMS",
