@@ -3,6 +3,8 @@ import { getApiBase, getAuthToken, getDeviceSecret, getDeviceUid, setDeviceSecre
 import { BUILTIN_DEVICE_SECRET, BUILTIN_OWNER_UID } from './builtinAccess';
 import type { Business, Lead } from './types';
 
+export type { Lead };
+
 async function leadAgentHeaders(extra?: Record<string, string>) {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -183,6 +185,79 @@ export async function inviteWorkspaceMember(email: string, role: 'viewer' | 'edi
 
 export async function fetchLeadsFromServer(businessId: string): Promise<{ leads: Lead[] }> {
   return apiFetch(`/api/lead-agent/businesses/${businessId}/leads`);
+}
+
+export async function fetchSkipTraceStatus(businessId: string) {
+  return apiFetch(`/api/lead-agent/businesses/${businessId}/skip-trace/status`);
+}
+
+export async function skipTraceLeads(businessId: string, leadIds: string[], leads?: Record<string, Partial<Lead>>) {
+  return apiFetch(`/api/lead-agent/businesses/${businessId}/leads/skip-trace`, {
+    method: 'POST',
+    body: JSON.stringify({ leadIds, leads }),
+  });
+}
+
+export async function skipTraceFamily(businessId: string, leadId: string, lead?: Partial<Lead>) {
+  return apiFetch(`/api/lead-agent/businesses/${businessId}/leads/${leadId}/skip-trace-family`, {
+    method: 'POST',
+    body: JSON.stringify(lead ? { lead } : {}),
+  });
+}
+
+export async function pollSkipTraceQueue(businessId: string, queueId: number | string) {
+  return apiFetch(`/api/lead-agent/businesses/${businessId}/skip-trace/queues/${queueId}`);
+}
+
+export async function previewLeadList(businessId: string, payload: { csv?: string; rows?: Record<string, string>[]; mapping?: Record<string, string> }) {
+  return apiFetch(`/api/lead-agent/businesses/${businessId}/lists/preview`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function importLeadList(
+  businessId: string,
+  payload: { name: string; csv?: string; rows?: Record<string, string>[]; mapping?: Record<string, string> },
+) {
+  return apiFetch(`/api/lead-agent/businesses/${businessId}/lists/import`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchLeadLists(businessId: string) {
+  return apiFetch(`/api/lead-agent/businesses/${businessId}/lists`);
+}
+
+export async function fetchLeadList(businessId: string, listId: string) {
+  return apiFetch(`/api/lead-agent/businesses/${businessId}/lists/${listId}`);
+}
+
+export async function exportLeadList(businessId: string, listId: string) {
+  return apiFetch(`/api/lead-agent/businesses/${businessId}/lists/${listId}/export`);
+}
+
+export async function saveLeadDisposition(
+  businessId: string,
+  leadId: string,
+  payload: { outcome: string; note?: string; callbackAt?: string; phone?: string; sellerDeal?: Lead['sellerDeal'] },
+) {
+  return apiFetch(`/api/lead-agent/businesses/${businessId}/leads/${leadId}/disposition`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function fetchCallbacks(businessId: string) {
+  return apiFetch(`/api/lead-agent/businesses/${businessId}/callbacks`);
+}
+
+export async function saveLeadRemote(businessId: string, leadId: string, patch: Partial<Lead>) {
+  return apiFetch(`/api/lead-agent/businesses/${businessId}/leads/${leadId}`, {
+    method: 'PUT',
+    body: JSON.stringify(patch),
+  });
 }
 
 export async function refreshBusinessRag(businessId: string) {

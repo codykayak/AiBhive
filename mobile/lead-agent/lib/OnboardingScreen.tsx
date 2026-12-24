@@ -332,11 +332,11 @@ export function OnboardingScreen({ onDone }: { onDone: () => void }) {
 
   return (
     <View style={styles.wrap}>
-      <Text style={styles.kicker}>AiBhive Lead Agent</Text>
-      <Text style={styles.title}>Enable unattended outreach</Text>
+      <Text style={styles.kicker}>AiBhive</Text>
+      <Text style={styles.title}>Allow SMS to get started</Text>
       <Text style={styles.body}>
-        Weekday texts start at 9:00 AM Pacific. Weekend texts start at 11:00 AM. Sending stops by 8:00 PM. Only Send
-        SMS is required. You do not need to sign in.
+        One tap lets this phone send homeowner texts and catch replies. Technical options stay in Settings. You do not
+        need to sign in.
       </Text>
       {state.connected ? <Text style={styles.ok}>Connected to server ✓</Text> : null}
       {needsSettings ? <Text style={styles.error}>{RESTRICTED_SETTINGS_MESSAGE}</Text> : null}

@@ -9,6 +9,8 @@ import { runBatchTrace } from './tracerfyClient.js';
 
 export const NORMAL_USD_PER_HIT = 0.02;
 export const ADVANCED_USD_PER_HIT = 0.04;
+export const FAMILY_USD_PER_HIT = 0.3;
+export const FAMILY_CREDITS = 15;
 export const USD_PER_CREDIT = 0.02;
 export const DEFAULT_DAILY_SPEND_CAP_USD = 10;
 
@@ -74,6 +76,8 @@ export function publicSkipTraceStatus(cfg, spend, dayKey) {
     estimates: {
       normalUsdPerHit: NORMAL_USD_PER_HIT,
       advancedUsdPerHit: ADVANCED_USD_PER_HIT,
+      familyUsdPerHit: FAMILY_USD_PER_HIT,
+      familyCredits: FAMILY_CREDITS,
       missesFree: true,
     },
   };
@@ -287,18 +291,56 @@ function mapEmails(list) {
   return out;
 }
 
+function mapAddress(raw) {
+  if (!raw || typeof raw !== 'object') {
+    const street = clean(raw);
+    return street ? { street, city: '', state: '', zip: '' } : null;
+  }
+  const street = clean(raw.street || raw.address || raw.line1);
+  const city = clean(raw.city);
+  const state = toStateCode(raw.state) || clean(raw.state);
+  const zip = clean(raw.zip).slice(0, 10);
+  if (!street && !city) return null;
+  return {
+    street,
+    city,
+    state,
+    zip,
+    rank: raw.rank == null ? null : Number(raw.rank),
+    mailing: Boolean(raw.property_mailing_address || raw.mailing),
+  };
+}
+
 function mapRelative(raw) {
   const phones = (Array.isArray(raw?.phones) ? raw.phones : []).map((p) => mapPhone(p, Boolean(raw?.litigator))).filter((p) => p.number);
+  const firstName = clean(raw?.first_name);
+  const lastName = clean(raw?.last_name);
+  const fullName = clean(raw?.full_name) || [firstName, lastName].filter(Boolean).join(' ');
+  const addresses = (Array.isArray(raw?.addresses) ? raw.addresses : Array.isArray(raw?.address_history) ? raw.address_history : [])
+    .map(mapAddress)
+    .filter(Boolean);
   return {
-    firstName: clean(raw?.first_name),
-    lastName: clean(raw?.last_name),
-    fullName: clean(raw?.full_name),
+    name: fullName,
+    firstName,
+    lastName,
+    fullName,
+    relation: clean(raw?.relation || raw?.relationship || raw?.type) || 'relative',
     age: raw?.age ?? null,
     dob: clean(raw?.dob),
     deceased: Boolean(raw?.deceased),
     rank: raw?.rank ?? null,
-    phones,
+    phones: phones.map((p) => ({
+      number: p.number,
+      phone: p.phone,
+      type: p.type,
+      dnc: p.dnc,
+      tcpa: p.litigator,
+      carrier: p.carrier,
+      rank: p.rank,
+      blocked: p.blocked,
+    })),
     emails: mapEmails(raw?.emails),
+    addresses,
   };
 }
 
@@ -316,6 +358,8 @@ function mapPerson(raw, { includeRelatives }) {
     litigator: personLitigator,
     phones,
     emails: mapEmails(raw?.emails),
+    mailingAddress: mapAddress(raw?.mailing_address),
+    linkedAddresses: (Array.isArray(raw?.address_history) ? raw.address_history : []).map(mapAddress).filter(Boolean),
   };
   if (includeRelatives) person.relatives = (Array.isArray(raw?.relatives) ? raw.relatives : []).map(mapRelative);
   return person;
@@ -329,7 +373,9 @@ export function resultToLeadPatch(existing, tracerfyRow, { mode, tracedAt }) {
   const emails = persons.flatMap((p) => p.emails);
   const relatives = includeRelatives ? persons.flatMap((p) => p.relatives || []) : [];
   const deceased = persons.some((p) => p.deceased);
-  const hit = Boolean(tracerfyRow?.hit) || phones.length > 0 || emails.length > 0;
+  const owner = persons.find((p) => p.propertyOwner) || persons[0] || null;
+  const linkedAddresses = persons.flatMap((p) => p.linkedAddresses || []);
+  const hit = Boolean(tracerfyRow?.hit) || phones.length > 0 || emails.length > 0 || relatives.length > 0;
   const creditsDeducted = Number(tracerfyRow?.credits_deducted || 0);
   const queueNumbers = phones
     .filter((p) => p.phone)
@@ -356,13 +402,19 @@ export function resultToLeadPatch(existing, tracerfyRow, { mode, tracedAt }) {
     persons,
     phones,
     emails,
+    ownerAge: owner?.age ?? null,
+    linkedAddresses,
     ...(includeRelatives ? { relatives } : {}),
   };
   return {
     ...phoneFields,
     deceased,
     skipTrace,
+    relatives,
+    ownerAge: owner?.age ?? existing?.ownerAge ?? null,
+    linkedAddresses,
     ...(emails[0]?.email && !existing?.email ? { email: emails[0].email } : {}),
+    ...(owner?.fullName && !existing?.name ? { name: owner.fullName } : {}),
   };
 }
 

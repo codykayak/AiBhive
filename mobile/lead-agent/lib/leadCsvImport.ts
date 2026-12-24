@@ -5,12 +5,34 @@ import type { Lead } from './types';
 
 export type ParsedLeadRow = {
   name: string;
+  firstName: string;
+  lastName: string;
   phone: string;
   phones: string[];
   email: string;
+  address: string;
+  city: string;
+  state: string;
+  zip: string;
+  mailAddress: string;
   propertyAddress: string;
+  notes: string;
   raw: Record<string, string>;
 };
+
+export type ColumnField =
+  | 'name'
+  | 'firstName'
+  | 'lastName'
+  | 'phone'
+  | 'address'
+  | 'city'
+  | 'state'
+  | 'zip'
+  | 'mailAddress'
+  | 'email'
+  | 'notes'
+  | 'skip';
 
 export type CsvImportResult = {
   rows: ParsedLeadRow[];
@@ -122,12 +144,19 @@ function normalizeHeader(h: string): string {
   return h.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 }
 
-function mapHeader(header: string): 'name' | 'phone' | 'address' | 'email' | 'skip' | null {
+function mapHeader(header: string): ColumnField | null {
   const h = normalizeHeader(header);
   if (!h) return null;
   if (h.includes('email') || /^(e-?mail|owner email|contact email)$/.test(h)) {
     return 'email';
   }
+  if (/^(first name|firstname|owner first)$/.test(h)) return 'firstName';
+  if (/^(last name|lastname|owner last)$/.test(h)) return 'lastName';
+  if (/^(city|property city|situs city|town)$/.test(h)) return 'city';
+  if (/^(state|st|property state)$/.test(h)) return 'state';
+  if (/^(zip|zipcode|zip code|postal|postal code)$/.test(h)) return 'zip';
+  if (h.includes('mailing')) return 'mailAddress';
+  if (/^(notes|note|comments|comment|memo)$/.test(h)) return 'notes';
   if (
     /^(phone|mobile|cell|tel|telephone|sms|contact phone|wireless|day phone|evening phone|primary phone)/.test(h) ||
     h.endsWith(' phone') ||
@@ -153,7 +182,7 @@ function mapHeader(header: string): 'name' | 'phone' | 'address' | 'email' | 'sk
 }
 
 function buildColMap(headerRow: string[]) {
-  const colMap: { index: number; field: 'name' | 'phone' | 'address' | 'email' }[] = [];
+  const colMap: { index: number; field: Exclude<ColumnField, 'skip'> }[] = [];
   headerRow.forEach((h, index) => {
     const field = mapHeader(h);
     if (field && field !== 'skip') colMap.push({ index, field });
@@ -164,67 +193,125 @@ function buildColMap(headerRow: string[]) {
 function findHeaderRowIndex(grid: string[][]): number {
   for (let i = 0; i < Math.min(15, grid.length); i++) {
     const map = buildColMap(grid[i].map((c) => String(c || '')));
-    if (map.some((c) => c.field === 'phone')) return i;
+    if (map.some((c) => c.field === 'phone' || c.field === 'address' || c.field === 'name')) return i;
   }
   return 0;
 }
 
-export function parseLeadGrid(grid: string[][]): CsvImportResult {
+export function detectHeaders(grid: string[][]): { headerIndex: number; headers: string[]; mapping: Record<string, string> } {
+  const headerIndex = findHeaderRowIndex(grid);
+  const headers = (grid[headerIndex] || []).map((c, i) => String(c || `Column ${i + 1}`));
+  const mapping: Record<string, string> = {};
+  headers.forEach((header) => {
+    const field = mapHeader(header);
+    if (field && field !== 'skip' && !mapping[field]) mapping[field] = header;
+  });
+  return { headerIndex, headers, mapping };
+}
+
+export function parseLeadGrid(
+  grid: string[][],
+  opts: { mapping?: Record<string, string>; requirePhone?: boolean } = {},
+): CsvImportResult {
   const errors: string[] = [];
   if (!grid.length) return { rows: [], skipped: 0, errors: ['Empty file'] };
+  const requirePhone = opts.requirePhone !== false;
 
   const headerIndex = findHeaderRowIndex(grid);
   const headerRow = grid[headerIndex].map((c) => String(c || ''));
   let colMap = buildColMap(headerRow);
+  if (opts.mapping) {
+    colMap = [];
+    for (const [field, header] of Object.entries(opts.mapping)) {
+      const index = headerRow.findIndex((h) => h === header);
+      if (index >= 0 && field !== 'skip') colMap.push({ index, field: field as Exclude<ColumnField, 'skip'> });
+    }
+  }
 
   let dataRows = grid.slice(headerIndex + 1).map((r) => r.map((c) => String(c ?? '')));
-  if (!colMap.some((c) => c.field === 'phone')) {
+  if (!colMap.some((c) => c.field === 'phone' || c.field === 'address')) {
     colMap = [];
     const first = grid[headerIndex];
-    if (first.length >= 3) {
-      colMap.push({ index: 0, field: 'name' }, { index: 1, field: 'address' }, { index: 2, field: 'phone' });
+    if (first.length >= 2) {
+      colMap.push({ index: 0, field: 'name' }, { index: 1, field: 'address' });
+      if (first.length >= 3) colMap.push({ index: 2, field: 'phone' });
       dataRows = grid.slice(headerIndex).map((r) => r.map((c) => String(c ?? '')));
       if (mapHeader(String(grid[headerIndex][0] || ''))) {
         dataRows = dataRows.slice(1);
       }
     } else {
-      errors.push('Need columns for owner name, property address, and phone (or a header row we can detect).');
+      errors.push('Need columns for owner name and property address (phone is optional until skip trace).');
     }
   }
 
   const rows: ParsedLeadRow[] = [];
   let skipped = 0;
+  const seen = new Set<string>();
   for (const line of dataRows) {
     if (!line.some((c) => c.trim())) continue;
     const raw: Record<string, string> = {};
     headerRow.forEach((h, i) => {
       raw[h || `col${i}`] = line[i] || '';
     });
-    const acc: ParsedLeadRow = { name: '', phone: '', phones: [], email: '', propertyAddress: '', raw };
+    const acc: ParsedLeadRow = {
+      name: '',
+      firstName: '',
+      lastName: '',
+      phone: '',
+      phones: [],
+      email: '',
+      address: '',
+      city: '',
+      state: '',
+      zip: '',
+      mailAddress: '',
+      propertyAddress: '',
+      notes: '',
+      raw,
+    };
     const phoneRaw: string[] = [];
     for (const { index, field } of colMap) {
       const val = (line[index] || '').trim();
       if (!val) continue;
       if (field === 'name') acc.name = acc.name ? `${acc.name} & ${val}` : val;
+      else if (field === 'firstName') acc.firstName = val;
+      else if (field === 'lastName') acc.lastName = val;
       else if (field === 'phone') phoneRaw.push(val);
       else if (field === 'email') acc.email = val;
-      else if (field === 'address') acc.propertyAddress = acc.propertyAddress ? `${acc.propertyAddress}, ${val}` : val;
+      else if (field === 'address') acc.address = acc.address ? `${acc.address}, ${val}` : val;
+      else if (field === 'city') acc.city = val;
+      else if (field === 'state') acc.state = val;
+      else if (field === 'zip') acc.zip = val;
+      else if (field === 'mailAddress') acc.mailAddress = val;
+      else if (field === 'notes') acc.notes = val;
     }
+    if (!acc.name) acc.name = [acc.firstName, acc.lastName].filter(Boolean).join(' ');
+    acc.propertyAddress = [acc.address, acc.city, acc.state, acc.zip].filter(Boolean).join(', ') || acc.address;
     const phones = phoneRaw.map((p) => normalizePhone(p)).filter((p) => p.replace(/\D/g, '').length >= 10);
-    const phone = phones[0] || normalizePhone(acc.phone);
-    if (phone.replace(/\D/g, '').length < 10) {
+    const phone = phones[0] || '';
+    if (requirePhone && phone.replace(/\D/g, '').length < 10) {
       skipped++;
       continue;
     }
-    if (!acc.propertyAddress.trim()) {
+    if (!acc.propertyAddress.trim() && !acc.address.trim()) {
       skipped++;
       continue;
     }
+    const dedupe = `${acc.propertyAddress}|${acc.name}`.toLowerCase();
+    if (seen.has(dedupe)) {
+      skipped++;
+      continue;
+    }
+    seen.add(dedupe);
     rows.push({ ...acc, phone, phones, email: acc.email.trim().toLowerCase() });
   }
 
   if (!rows.length && !errors.length) {
-    errors.push('No valid rows — each lead needs phone (10+ digits) and a property address.');
+    errors.push(
+      requirePhone
+        ? 'No valid rows — each lead needs phone (10+ digits) and a property address.'
+        : 'No valid rows — each lead needs a property address.',
+    );
   }
 
   return { rows, skipped, errors };
@@ -256,20 +343,30 @@ export function countAutomationReadyLeads(leads: { phone?: string; propertyAddre
   ).length;
 }
 
-export function parsedRowsToLeads(rows: ParsedLeadRow[]): Lead[] {
+export function parsedRowsToLeads(rows: ParsedLeadRow[], listId?: string, listName?: string): Lead[] {
   const now = Date.now();
   return rows.map((r, i) => ({
     id: `import-${now}-${i}`,
     name: r.name,
+    firstName: r.firstName,
+    lastName: r.lastName,
     phone: r.phone,
-    phones: r.phones?.length ? r.phones : [r.phone],
+    phones: r.phones?.length ? r.phones : r.phone ? [r.phone] : [],
     dialPhoneIndex: 0,
     email: r.email,
+    address: r.address,
+    city: r.city,
+    state: r.state,
+    zip: r.zip,
+    mailAddress: r.mailAddress,
     propertyAddress: r.propertyAddress,
-    notes: r.propertyAddress,
+    notes: r.notes || r.propertyAddress,
     status: 'new' as const,
+    pipelineStage: 'New',
     talkedTo: false,
     agentPaused: false,
+    listId,
+    listName,
   }));
 }
 

@@ -46,13 +46,20 @@ async function mergeServerLeads(businessId: string, local: Lead[]): Promise<Lead
   try {
     const { leads: remote } = await fetchLeadsFromServer(businessId);
     if (!remote?.length) return local;
-    const byPhone = new Map<string, Lead>();
-    for (const l of local) byPhone.set(normalizePhone(l.phone), l);
+    const byKey = new Map<string, Lead>();
+    const keyFor = (lead: Lead) => {
+      const phone = normalizePhone(lead.phone || '');
+      if (phone.replace(/\D/g, '').length >= 10) return `p:${phone}`;
+      if (lead.id) return `id:${lead.id}`;
+      return `a:${(lead.propertyAddress || lead.address || '').toLowerCase()}`;
+    };
+    for (const l of local) byKey.set(keyFor(l), l);
     for (const l of remote) {
-      const key = normalizePhone(l.phone);
-      byPhone.set(key, { ...byPhone.get(key), ...l, phone: key });
+      const key = keyFor(l);
+      const phone = normalizePhone(l.phone || '');
+      byKey.set(key, { ...byKey.get(key), ...l, phone: phone.replace(/\D/g, '').length >= 10 ? phone : l.phone || '' });
     }
-    const merged = Array.from(byPhone.values());
+    const merged = Array.from(byKey.values());
     await saveLocalLeads(businessId, merged);
     return merged;
   } catch {
@@ -142,15 +149,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (!canEditLeads) {
       return { added: 0, total: leads.length };
     }
-    const byPhone = new Map<string, Lead>();
-    for (const l of leads) byPhone.set(normalizePhone(l.phone), l);
+    const byKey = new Map<string, Lead>();
+    const keyFor = (lead: Lead) => {
+      const phone = normalizePhone(lead.phone || '');
+      if (phone.replace(/\D/g, '').length >= 10) return `p:${phone}`;
+      if (lead.id) return `id:${lead.id}`;
+      return `a:${(lead.propertyAddress || lead.address || '').toLowerCase()}`;
+    };
+    for (const l of leads) byKey.set(keyFor(l), l);
     let added = 0;
     for (const l of incoming) {
-      const key = normalizePhone(l.phone);
-      if (!byPhone.has(key)) added++;
-      byPhone.set(key, { ...byPhone.get(key), ...l, phone: key, status: l.status || 'new' });
+      const key = keyFor(l);
+      if (!byKey.has(key)) added++;
+      const phone = normalizePhone(l.phone || '');
+      byKey.set(key, {
+        ...byKey.get(key),
+        ...l,
+        phone: phone.replace(/\D/g, '').length >= 10 ? phone : l.phone || '',
+        status: l.status || 'new',
+      });
     }
-    const next = Array.from(byPhone.values());
+    const next = Array.from(byKey.values());
     setLeads(next);
     await saveLocalLeads(activeId, next);
     try {

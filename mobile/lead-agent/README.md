@@ -1,6 +1,6 @@
-# MacroREI Lead Agent (Android + iPhone)
+# AiBhive (Android + iPhone)
 
-SMS automation for Eugene investor outreach: upload an owner list, send paced texts from **your phone** (Android) or Messages/Twilio (iPhone), Grok replies using **macrorei.com** on aibhive.com.
+Unified investor app: **Auto SMS** for paced homeowner texts, **Skip Trace & Call** for CSV lists, 2¢ skip tracing, Find Family, and a one-lead-at-a-time call queue. Technical options live under Settings.
 
 ## Install on Android (physical phone — recommended for automation)
 
@@ -10,7 +10,7 @@ SMS automation for Eugene investor outreach: upload an owner list, send paced te
 2. Go to **https://aibhive.com/api/download/lead-agent** (or Employee portal → Dialer & tools).
 3. Download **aibhive-lead-agent.apk** → tap the file → **Install**.
 4. If blocked: **Settings → Apps → Chrome → Install unknown apps → Allow**.
-5. Open **AiBhive Lead Agent** → allow **SMS** and **Phone** permissions.
+5. Open **AiBhive** → allow **SMS** and **Phone** permissions.
 6. **Sign in with Google** (same email your manager invited).
 
 ### Install from Windows PC (USB)
@@ -44,12 +44,10 @@ npx eas-cli build --platform ios --profile preview
 Requires Expo account, Apple Developer membership, and credentials in [expo.dev](https://expo.dev). CI: GitHub Actions **Build Lead Agent iOS (EAS)** when `EXPO_TOKEN` is configured.
 
 ## Use the app
-1. **Leads** → **Upload CSV** or **Paste CSV** (`Owner Name`, `Property Address`, `Phone`).
-2. Check the **Sample SMS** preview.
-3. **Automation** → **Send 1 test SMS now** (try your own number first).
-4. **Settings** → **Test server** / **Refresh RAG** (macrorei.com for inbound Grok).
-5. **Work Mode** — you must enable **carrier call forwarding** to the Grok line; the app does not forward calls for you.
-6. **Laptop power dialer** — https://aibhive.com/employee (same Google sign-in).
+1. Home → **Auto SMS** to start or pause paced texts.
+2. Home → **Skip Trace & Call** to upload a CSV, skip trace, find family, and call.
+3. **Settings** holds permissions, RCS access, pacing, auto-reply rules, and diagnostics.
+4. Work Mode call-forwarding reminders also live in Settings.
 
 ### One-time setup, then leave it (Android 1.5.0+)
 
