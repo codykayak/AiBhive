@@ -3,10 +3,10 @@
   "versionCode": 17,
   "sourceVersion": "1.7.0",
   "appName": "AiBhive Lead Agent",
-  "downloadUrl": "https://firebasestorage.googleapis.com/v0/b/gen-lang-client-0787280773.firebasestorage.app/o/leads%2Flead-agent-apk-1798140194140%2Faibhive-lead-agent.apk?alt=media&token=438986a4-004f-4016-9b32-15325cbd33ff",
-  "fullApkUrl": "https://firebasestorage.googleapis.com/v0/b/gen-lang-client-0787280773.firebasestorage.app/o/leads%2Flead-agent-apk-1798140194140%2Faibhive-lead-agent.apk?alt=media&token=438986a4-004f-4016-9b32-15325cbd33ff",
+  "downloadUrl": "https://firebasestorage.googleapis.com/v0/b/gen-lang-client-0787280773.firebasestorage.app/o/leads%2Flead-agent-apk-1798387663861%2Faibhive-lead-agent.apk?alt=media&token=1a1e7ac2-2c30-4f20-b9c0-7e4bef4f0547",
+  "fullApkUrl": "https://firebasestorage.googleapis.com/v0/b/gen-lang-client-0787280773.firebasestorage.app/o/leads%2Flead-agent-apk-1798387663861%2Faibhive-lead-agent.apk?alt=media&token=1a1e7ac2-2c30-4f20-b9c0-7e4bef4f0547",
   "releaseNotes": "1.7.0 (versionCode 17) — Start Process turns server automation on and shows the real send result. Inbound auto-replies only for real-estate and job texts, with buyers, applicants, and a link to aibhive.com/jobs when someone has not applied.",
-  "publishedAt": "2026-12-24T19:23:19.736Z",
-  "firebaseApkUrl": "https://firebasestorage.googleapis.com/v0/b/gen-lang-client-0787280773.firebasestorage.app/o/leads%2Flead-agent-apk-1798140194140%2Faibhive-lead-agent.apk?alt=media&token=438986a4-004f-4016-9b32-15325cbd33ff",
-  "firebaseGzUrl": "https://firebasestorage.googleapis.com/v0/b/gen-lang-client-0787280773.firebasestorage.app/o/leads%2Flead-agent-apk-1798140194140%2Faibhive-lead-agent.apk.gz?alt=media&token=600813b0-d0dc-4b1a-9600-01a0ef8371a3"
+  "publishedAt": "2026-12-27T16:07:48.600Z",
+  "firebaseApkUrl": "https://firebasestorage.googleapis.com/v0/b/gen-lang-client-0787280773.firebasestorage.app/o/leads%2Flead-agent-apk-1798387663861%2Faibhive-lead-agent.apk?alt=media&token=1a1e7ac2-2c30-4f20-b9c0-7e4bef4f0547",
+  "firebaseGzUrl": "https://firebasestorage.googleapis.com/v0/b/gen-lang-client-0787280773.firebasestorage.app/o/leads%2Flead-agent-apk-1798387663861%2Faibhive-lead-agent.apk.gz?alt=media&token=9782f6ea-8e47-47c9-a771-327fafe67ab2"
 }
