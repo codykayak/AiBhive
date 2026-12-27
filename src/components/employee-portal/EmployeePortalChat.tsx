@@ -5,15 +5,26 @@ import { employeePortalChat } from '../../lib/employeePortalApi';
 
 type Msg = { role: 'user' | 'assistant'; content: string };
 
-export default function EmployeePortalChat({ user }: { user: User }) {
+export type EmployeeChatSeed = { message: string; guideState?: string; open?: boolean };
+
+export default function EmployeePortalChat({
+  user,
+  seed,
+  onSeedConsumed,
+}: {
+  user: User;
+  seed?: EmployeeChatSeed | null;
+  onSeedConsumed?: () => void;
+}) {
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState('');
+  const [guideState, setGuideState] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
   const [messages, setMessages] = useState<Msg[]>([
     {
       role: 'assistant',
       content:
-        'Hi — I can help with AiBhive, MacroREI, and ManyDoors AI scripts, vocabulary, and daily ops. What do you need?',
+        'Hi — I can help with AiBhive, MacroREI, and ManyDoors AI scripts, vocabulary, daily ops, and the distressed-property foreclosure guide (not legal advice). What do you need?',
     },
   ]);
   const bottomRef = useRef<HTMLDivElement>(null);
@@ -22,15 +33,16 @@ export default function EmployeePortalChat({ user }: { user: User }) {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, open]);
 
-  const send = async () => {
-    const text = input.trim();
+  const send = async (forcedText?: string, forcedGuideState?: string) => {
+    const text = (forcedText ?? input).trim();
     if (!text || busy) return;
+    const stateFilter = forcedGuideState ?? guideState;
     setInput('');
     const nextHistory = [...messages, { role: 'user' as const, content: text }];
     setMessages(nextHistory);
     setBusy(true);
     try {
-      const { reply } = await employeePortalChat(user, text, messages);
+      const { reply } = await employeePortalChat(user, text, messages, { guideState: stateFilter });
       setMessages([...nextHistory, { role: 'assistant', content: reply }]);
     } catch (e) {
       setMessages([
@@ -41,6 +53,14 @@ export default function EmployeePortalChat({ user }: { user: User }) {
       setBusy(false);
     }
   };
+
+  useEffect(() => {
+    if (!seed?.message) return;
+    if (seed.open !== false) setOpen(true);
+    onSeedConsumed?.();
+    void send(seed.message, seed.guideState);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- one-shot when parent sets seed
+  }, [seed]);
 
   return (
     <>
@@ -85,7 +105,7 @@ export default function EmployeePortalChat({ user }: { user: User }) {
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && void send()}
-              placeholder="Ask about scripts, products, compliance…"
+              placeholder="Scripts, foreclosure guide, probate questions…"
               className="flex-1 rounded-xl bg-black/40 border border-white/10 px-3 py-2 text-sm text-white placeholder:text-slate-500"
             />
             <button

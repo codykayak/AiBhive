@@ -472,13 +472,40 @@ export async function fetchEmployeeVoiceToken(user: User) {
   }>;
 }
 
+export type DistressedGuideMeta = {
+  states: string[];
+  disclaimer: string;
+  guideVersion: number;
+};
+
+export type DistressedGuideStatePayload = {
+  stateCode: string;
+  title: string;
+  sections: { id: string; title: string; text: string; level: number }[];
+};
+
+export async function fetchDistressedGuideMeta(user: User) {
+  const data = (await portalFetch('/api/employee-portal/distressed-guide/meta', user)) as DistressedGuideMeta & {
+    ok?: boolean;
+  };
+  return { states: data.states, disclaimer: data.disclaimer, guideVersion: data.guideVersion };
+}
+
+export async function fetchDistressedGuideState(user: User, stateCode: string) {
+  return portalFetch(
+    `/api/employee-portal/distressed-guide/state/${encodeURIComponent(stateCode)}`,
+    user,
+  ) as Promise<DistressedGuideStatePayload & { ok?: boolean }>;
+}
+
 export async function employeePortalChat(
   user: User,
   message: string,
   history: { role: 'user' | 'assistant'; content: string }[],
+  options?: { guideState?: string },
 ) {
   return portalFetch('/api/employee-portal/chat', user, {
     method: 'POST',
-    body: JSON.stringify({ message, history }),
+    body: JSON.stringify({ message, history, guideState: options?.guideState }),
   }) as Promise<{ reply: string }>;
 }
