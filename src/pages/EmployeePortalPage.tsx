@@ -14,11 +14,13 @@ import {
   Sparkles,
   Apple,
   Monitor,
+  Scale,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { auth, googleProvider } from '../firebase';
 import { SEO } from '../components/SEO';
-import EmployeePortalChat from '../components/employee-portal/EmployeePortalChat';
+import EmployeePortalChat, { type EmployeeChatSeed } from '../components/employee-portal/EmployeePortalChat';
+import EmployeeDistressedPropertyGuide from '../components/employee-portal/EmployeeDistressedPropertyGuide';
 import EmployeeDesk from '../components/employee-portal/EmployeeDesk';
 import {
   BRAND_PLAYBOOKS,
@@ -40,7 +42,7 @@ import {
   isLocalDevEmployeeUser,
 } from '../lib/employeePortalDev';
 
-type Tab = 'floor' | 'operations' | BrandId | 'tools';
+type Tab = 'floor' | 'operations' | 'distressed' | BrandId | 'tools';
 
 const todayKey = () => new Date().toISOString().slice(0, 10);
 
@@ -53,6 +55,7 @@ export default function EmployeePortalPage() {
   const [tab, setTab] = useState<Tab>('floor');
   const [saving, setSaving] = useState(false);
   const [portalNotice, setPortalNotice] = useState('');
+  const [chatSeed, setChatSeed] = useState<EmployeeChatSeed | null>(null);
   const devBypass = employeePortalDevEnabled();
 
   useEffect(() => {
@@ -263,6 +266,7 @@ export default function EmployeePortalPage() {
                 [
                   ['floor', 'Call center ops', Monitor],
                   ['operations', 'Daily ops', Headphones],
+                  ['distressed', 'Distressed property', Scale],
                   ['aibhive', 'AiBhive', BookOpen],
                   ['macrorei', 'MacroREI', Phone],
                   ['manydoors', 'ManyDoors AI', Sparkles],
@@ -297,6 +301,12 @@ export default function EmployeePortalPage() {
                 </p>
               ) : null}
               {tab === 'floor' ? <EmployeeDesk user={user} /> : null}
+              {tab === 'distressed' ? (
+                <EmployeeDistressedPropertyGuide
+                  user={user}
+                  onAskAi={(message, guideState) => setChatSeed({ message, guideState, open: true })}
+                />
+              ) : null}
               {tab === 'operations' && portal ? (
                 <section className="space-y-8">
                   <div>
@@ -605,7 +615,9 @@ export default function EmployeePortalPage() {
         )}
       </div>
 
-      {user && portal && !portalError ? <EmployeePortalChat user={user} /> : null}
+      {user && portal && !portalError ? (
+        <EmployeePortalChat user={user} seed={chatSeed} onSeedConsumed={() => setChatSeed(null)} />
+      ) : null}
     </div>
   );
 }

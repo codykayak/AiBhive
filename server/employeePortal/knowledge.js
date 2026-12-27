@@ -31,6 +31,11 @@ If unsure, say so and point them to their team lead or hello@aibhive.com. Never 
 - Lead Agent iPhone: TestFlight link when LEAD_AGENT_IOS_TESTFLIGHT_URL is set — lists/dialer/Twilio; manual Messages send unless Twilio enabled (no Android-style background SMS from personal number).
 - Employee portal: https://aibhive.com/employee — full Android + iPhone install steps, scripts, checklist.
 - Twilio (coming online): Lead Agent Settings → SMS provider → Twilio when credentials are provisioned.
+
+## Distressed property & foreclosure study guide
+- Sidebar tab **Distressed property** — state-by-state training on tax sales, bank foreclosures, probate/heirship (OR primary; also WA, CA, AZ, TX, FL).
+- **Ask AI** uses retrieved excerpts from the official guide — still NOT legal advice; employees must tell homeowners to verify with county officials and licensed counsel.
+- Empathy first; collect notices received, sale dates, county, and whether title is in a deceased owner’s name.
 `;
 
 export function buildEmployeeChatSystem(extraContext = '') {
