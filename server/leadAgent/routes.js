@@ -61,6 +61,7 @@ import {
 } from './inboundVoice.js';
 import { registerSkipTraceRoutes } from './skipTraceRoutes.js';
 import { registerListRoutes } from './listRoutes.js';
+import { registerBuyerEmailRoutes } from './buyerEmailRoutes.js';
 
 const COL = 'lead_agent_workspaces';
 
@@ -130,6 +131,7 @@ export function registerLeadAgentRoutes(app, db) {
   const auth = (req, res, opts) => requireAuth(req, res, db, opts);
   registerSkipTraceRoutes(app, db);
   registerListRoutes(app, db, { auth, wsUid });
+  registerBuyerEmailRoutes(app, db, { auth });
   registerAutoReplyRoutes(app, {
     db,
     auth,
