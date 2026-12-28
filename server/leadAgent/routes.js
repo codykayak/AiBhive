@@ -2,7 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { FieldValue } from 'firebase-admin/firestore';
 import { verifyHiveAuth } from '../hiveAuth.js';
 import { DEFAULT_BUSINESSES, getDefaultBusiness } from './businessDefaults.js';
-import { generateFirstOutbound, generateSmsReply } from './grokAgent.js';
+import { generateFirstOutbound, generateSmsReply, resolveFirstOutbound } from './grokAgent.js';
+import { recordAbEvent, logOutreach } from '../unified/abStore.js';
+import { inferMarket, zip5 } from '../unified/schema.js';
 import { isOptOutMessage, normalizePhone, sendLeadSms } from './smsProvider.js';
 import { buildWorkModeGuide } from '../macroreiVoiceInstructions.js';
 import { resolveLeadAgentUser } from './deviceAuth.js';
@@ -450,7 +452,7 @@ export function registerLeadAgentRoutes(app, db) {
     if (lead.agentPaused || lead.optedOut) {
       return res.status(400).json({ error: lead.optedOut ? 'Lead opted out' : 'Agent paused for lead' });
     }
-    const body = req.body?.body || (await generateFirstOutbound({ business, lead }));
+    const body = req.body?.body || (await generateFirstOutbound({ business, lead: { id: leadId, ...lead }, db }));
     const result = await sendLeadSms({ business, to: lead.phone, body });
     await messagesRef(db, wsUid(user), businessId, leadId).add({
       direction: 'outbound',
@@ -513,7 +515,14 @@ export function registerLeadAgentRoutes(app, db) {
     if (!target) return res.json({ done: true, reason: 'no_leads', quota });
 
     const { lead, entry } = target;
-    const body = req.body?.body || personalizeOutbound(business, lead);
+    const resolved = await resolveFirstOutbound({ business, lead, db });
+    const body = req.body?.body || resolved.body;
+    if (resolved.variant) {
+      await leadsRef(db, wsUid(user), businessId).doc(lead.id).set(
+        { abVariant: resolved.variant, updatedAt: FieldValue.serverTimestamp() },
+        { merge: true },
+      );
+    }
     return res.json({
       done: false,
       leadId: lead.id,
@@ -611,16 +620,31 @@ export function registerLeadAgentRoutes(app, db) {
       const leadSnap = await leadRef.get();
       // Record which number got the text so the others can still be queued (and this one never repeats).
       const numberPatch = leadSnap.exists && to ? sentPatch(leadSnap.data(), to) : {};
+      const leadData = leadSnap.exists ? leadSnap.data() || {} : {};
       await leadRef.set(
         {
           status: 'texted',
           textCount: FieldValue.increment(1),
           ...numberPatch,
           lastContactAt: FieldValue.serverTimestamp(),
+          lastOutreachAt: FieldValue.serverTimestamp(),
           updatedAt: FieldValue.serverTimestamp(),
         },
         { merge: true },
       );
+      if (leadData.abVariant) {
+        await recordAbEvent(db, leadData.abVariant, 'send');
+      }
+      await logOutreach(db, {
+        leadId,
+        market: inferMarket(leadData),
+        zip: zip5(leadData.zip),
+        abVariant: leadData.abVariant || null,
+        direction: 'outbound',
+        channel: 'sms',
+        body,
+        phone: to,
+      });
     }
     const business = await getFreshBusinessDoc(db, wsUid(user), businessId);
     const quota = await canSendSms(business);

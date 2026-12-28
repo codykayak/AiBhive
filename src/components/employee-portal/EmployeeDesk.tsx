@@ -311,7 +311,10 @@ export default function EmployeeDesk({ user }: Props) {
   const [panel, setPanel] = useState<OpsPanel>('overview');
   const [lastSyncedAt, setLastSyncedAt] = useState('');
   const [autoRefresh, setAutoRefresh] = useState(true);
-  const [statusSort, setStatusSort] = useState<'queue' | 'recent' | 'name'>('queue');
+  const [statusSort, setStatusSort] = useState<'queue' | 'recent' | 'name' | 'distress'>('distress');
+  const [marketFilter, setMarketFilter] = useState<'all' | 'oregon' | 'south_carolina'>('all');
+  const [zipFilter, setZipFilter] = useState('');
+  const [responseFilter, setResponseFilter] = useState('all');
   const [twilioGuide, setTwilioGuide] = useState<Awaited<ReturnType<typeof fetchTwilioStatus>> | null>(null);
   const [callLogFilter, setCallLogFilter] = useState<string>('all');
   const [liveCallSec, setLiveCallSec] = useState(0);
@@ -333,7 +336,7 @@ export default function EmployeeDesk({ user }: Props) {
 
   const reload = useCallback(async () => {
     const snap = await Promise.race([
-      fetchEmployeeDesk(user, businessId),
+      fetchEmployeeDesk(user, businessId, { market: marketFilter, zip: zipFilter, responseStatus: responseFilter }),
       new Promise<never>((_, reject) => {
         window.setTimeout(
           () =>
@@ -349,7 +352,7 @@ export default function EmployeeDesk({ user }: Props) {
     setDesk(snap);
     setLastSyncedAt(snap.syncedAt || new Date().toISOString());
     return snap;
-  }, [user, businessId]);
+  }, [user, businessId, marketFilter, zipFilter, responseFilter]);
 
   useEffect(() => {
     if (!autoRefresh) return;
@@ -445,10 +448,13 @@ export default function EmployeeDesk({ user }: Props) {
       if (filter === 'not_texted' && (lead.status === 'texted' || (lead.textCount || 0) > 0)) return false;
       if (filter === 'callback' && lead.status !== 'callback') return false;
       if (filter === 'needs_human' && !lead.needsHuman) return false;
+      if (marketFilter !== 'all' && (lead.market || 'oregon') !== marketFilter) return false;
+      if (zipFilter.trim() && String(lead.zip || '') !== zipFilter.trim()) return false;
+      if (responseFilter !== 'all' && String(lead.responseStatus || lead.status || 'new') !== responseFilter) return false;
       if (!q) return true;
-      return `${lead.name} ${lead.phone} ${lead.propertyAddress}`.toLowerCase().includes(q);
+      return `${lead.name} ${lead.phone} ${lead.propertyAddress} ${lead.zip || ''} ${lead.distressReason || ''}`.toLowerCase().includes(q);
     });
-  }, [desk, filter, query]);
+  }, [desk, filter, query, marketFilter, zipFilter, responseFilter]);
 
   const selectedIds = filtered.filter((l) => selected[l.id]).map((l) => l.id);
 
@@ -732,6 +738,9 @@ export default function EmployeeDesk({ user }: Props) {
       const rest = list.filter((l) => !isOpenLead(l));
       return [...open, ...rest];
     }
+    if (statusSort === 'distress') {
+      list.sort((a, b) => Number(b.distressScore || 0) - Number(a.distressScore || 0));
+    }
     return list;
   }, [filtered, statusSort]);
 
@@ -940,6 +949,19 @@ export default function EmployeeDesk({ user }: Props) {
                 <p>Texts: <strong>{desk?.today.texts ?? 0}</strong></p>
                 <p>Last disposition: <strong>{desk?.today.lastDisposition || '—'}</strong></p>
                 <p>SMS sent: <strong>{desk?.quota.sent}/{desk?.quota.limit}</strong> (suggested {desk?.quota.suggested ?? tuning?.dailySmsSuggested ?? '—'})</p>
+              </div>
+              <div className="mt-4 rounded-xl border border-white/10 p-3 text-sm space-y-1">
+                <p className="text-[10px] uppercase tracking-widest text-slate-500">SMS opener A/B</p>
+                <p>Mode: <strong>{desk?.smsOpenerMode || 'standard'}</strong></p>
+                <p>Winner: <strong>{desk?.abTest?.winner || 'testing'}</strong> · {desk?.abTest?.reason || 'need_more_samples'}</p>
+                <p>property_fact replies: <strong>{Math.round((desk?.abTest?.variants?.property_fact?.replyRate || 0) * 100)}%</strong> ({desk?.abTest?.variants?.property_fact?.sends || 0} sends)</p>
+                <p>curiosity_gap replies: <strong>{Math.round((desk?.abTest?.variants?.curiosity_gap?.replyRate || 0) * 100)}%</strong> ({desk?.abTest?.variants?.curiosity_gap?.sends || 0} sends)</p>
+              </div>
+              <div className="mt-3 rounded-xl border border-white/10 p-3 text-sm space-y-1">
+                <p className="text-[10px] uppercase tracking-widest text-slate-500">Grok tokens today ({desk?.tokenUsage?.date || '—'})</p>
+                <p>Requests: <strong>{desk?.tokenUsage?.requestCount ?? 0}</strong></p>
+                <p>Prompt / completion / total: <strong>{desk?.tokenUsage?.promptTokens ?? 0}</strong> / <strong>{desk?.tokenUsage?.completionTokens ?? 0}</strong> / <strong>{desk?.tokenUsage?.totalTokens ?? 0}</strong></p>
+                <p>Quota: <strong>{desk?.tokenUsage?.quotaPct ?? 0}%</strong> of {desk?.tokenUsage?.quota ?? 0}</p>
               </div>
               <div className="mt-4 grid sm:grid-cols-2 gap-3">
                 <div>
@@ -1682,9 +1704,29 @@ export default function EmployeeDesk({ user }: Props) {
             className="flex-1 min-w-[180px] rounded-xl bg-black/50 border border-white/10 px-3 py-2 text-sm"
           />
           <select value={statusSort} onChange={(e) => setStatusSort(e.target.value as typeof statusSort)} className="rounded-xl bg-black/50 border border-white/10 px-2 py-2 text-xs">
+            <option value="distress">Distress score</option>
             <option value="queue">Queue order</option>
             <option value="recent">Recent contact</option>
             <option value="name">Name</option>
+          </select>
+          <select value={marketFilter} onChange={(e) => setMarketFilter(e.target.value as typeof marketFilter)} className="rounded-xl bg-black/50 border border-white/10 px-2 py-2 text-xs">
+            <option value="all">All markets</option>
+            <option value="oregon">Oregon</option>
+            <option value="south_carolina">South Carolina</option>
+          </select>
+          <input
+            value={zipFilter}
+            onChange={(e) => setZipFilter(e.target.value.replace(/\D/g, '').slice(0, 5))}
+            placeholder="ZIP"
+            className="w-20 rounded-xl bg-black/50 border border-white/10 px-2 py-2 text-xs"
+          />
+          <select value={responseFilter} onChange={(e) => setResponseFilter(e.target.value)} className="rounded-xl bg-black/50 border border-white/10 px-2 py-2 text-xs">
+            <option value="all">All responses</option>
+            <option value="new">New</option>
+            <option value="texted">Texted</option>
+            <option value="replied">Replied</option>
+            <option value="callback">Callback</option>
+            <option value="dead">Dead</option>
           </select>
           {(['all', 'open', 'not_texted', 'texted', 'callback', 'needs_human'] as const).map((id) => (
             <button
@@ -1746,6 +1788,7 @@ export default function EmployeeDesk({ user }: Props) {
                 <th className="p-3">Lead</th>
                 <th className="p-3">Phone</th>
                 <th className="p-3 hidden lg:table-cell">Property</th>
+                <th className="p-3">Distress</th>
                 <th className="p-3">Status</th>
                 <th className="p-3 hidden md:table-cell">Last contact</th>
                 <th className="p-3 hidden md:table-cell">Disposition</th>
@@ -1757,7 +1800,13 @@ export default function EmployeeDesk({ user }: Props) {
               {sortedLeads.map((lead) => (
                 <tr
                   key={lead.id}
-                  className={`border-t border-white/5 cursor-pointer hover:bg-white/[0.04] ${openId === lead.id ? 'bg-bee-amber/10' : ''}`}
+                  className={`border-t border-white/5 cursor-pointer hover:bg-white/[0.04] ${openId === lead.id ? 'bg-bee-amber/10' : ''} ${
+                    Number(lead.distressScore || 0) >= 80
+                      ? 'bg-red-950/50'
+                      : Number(lead.distressScore || 0) >= 60
+                        ? 'bg-orange-950/40'
+                        : 'bg-slate-900/40'
+                  }`}
                   onClick={() => { setPanel('dialer'); void openLead(lead.id); }}
                 >
                   <td className="p-3" onClick={(e) => e.stopPropagation()}>
@@ -1798,7 +1847,12 @@ export default function EmployeeDesk({ user }: Props) {
                       </a>
                     ) : null}
                   </td>
-                  <td className="p-3 uppercase text-[10px] tracking-wider text-slate-400">{lead.status}</td>
+                  <td className="p-3 align-top">
+                    <p className="font-black">{lead.distressScore ?? 0}</p>
+                    <p className="text-[10px] text-slate-400 max-w-[180px] leading-snug">{lead.distressReason || '—'}</p>
+                    <p className="text-[10px] uppercase text-slate-500">{lead.market || 'oregon'} {lead.zip || ''}</p>
+                  </td>
+                  <td className="p-3 uppercase text-[10px] tracking-wider text-slate-400">{lead.responseStatus || lead.status}</td>
                   <td className="p-3 hidden md:table-cell text-xs text-slate-500">{lead.lastContactAt ? formatSyncedAt(lead.lastContactAt) : '—'}</td>
                   <td className="p-3 hidden md:table-cell text-xs">{lead.lastCallDisposition || '—'}</td>
                   <td className="p-3 font-bold">{textLabel(lead)}</td>
@@ -1811,7 +1865,7 @@ export default function EmployeeDesk({ user }: Props) {
               ))}
               {!sortedLeads.length ? (
                 <tr>
-                  <td colSpan={9} className="p-6 text-slate-500">
+                  <td colSpan={10} className="p-6 text-slate-500">
                     No leads in this view. Drop a CSV/Excel file in the import box above.
                   </td>
                 </tr>

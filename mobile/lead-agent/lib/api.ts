@@ -96,6 +96,14 @@ export async function fetchAutomationStatus(businessId: string) {
   return apiFetch(`/api/lead-agent/businesses/${businessId}/automation/status`);
 }
 
+export async function fetchAbStatus() {
+  return apiFetch('/api/unified/ab-status');
+}
+
+export async function fetchTokenUsage() {
+  return apiFetch('/api/unified/token-usage');
+}
+
 export async function startServerAutomation(businessId: string) {
   return apiFetch(`/api/lead-agent/businesses/${businessId}/automation/command`, {
     method: 'POST',

@@ -101,6 +101,7 @@ import {
   resolveLeadAgentIosInstallUrl,
 } from './leadAgent/iosInstall.js';
 import { registerEmployeePortalRoutes } from './employeePortal/routes.js';
+import { setGrokLogDb } from './socialPosts/grokProvider.js';
 import { registerTwilioStatusRoutes } from './twilioStatus.js';
 import { registerMacroreiVoiceRoutes } from './macroreiVoiceSession.js';
 import { registerPlantMedicineRoutes } from './plantMedicineRoutes.js';
@@ -1612,6 +1613,7 @@ app.post('/api/homework/chat', verifyHomeworkUser, async (req, res) => {
 registerTartarRoutes(app, db);
 registerResearchLabRoutes(app, db);
 registerProsRoutes(app, db, { isPlatformAdmin: isAdminEmail, gcsBucket });
+setGrokLogDb(db);
 registerLeadAgentRoutes(app, db);
 registerEmployeePortalRoutes(app, db);
 registerTwilioStatusRoutes(app);

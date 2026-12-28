@@ -4,6 +4,7 @@ import { getDefaultBusiness, DEFAULT_BUSINESSES } from '../leadAgent/businessDef
 import { defaultWorkspaceUid } from '../leadAgent/workspaceAccess.js';
 import { normalizePhone, sendLeadSms } from '../leadAgent/smsProvider.js';
 import { personalizeOutbound } from '../leadAgent/outboundMessage.js';
+import { resolveFirstOutbound } from '../leadAgent/grokAgent.js';
 import { canSendOutbound, todayKey as leadAgentDayKey } from '../leadAgent/automation.js';
 import { incrementDailySms } from '../leadAgent/inboundHandler.js';
 import { registerOwnerOutboundTouch } from '../leadAgent/outreachSequence.js';
@@ -20,6 +21,12 @@ import { cacheGet, cacheSet, DESK_LEAD_LIMIT, DESK_TTL_MS, loadCachedBusiness } 
 import { leadAgentVoiceWebhookPath } from '../leadAgent/inboundVoice.js';
 import { resolveMacroreiGrokVoicePhone } from '../macroreiVoiceInstructions.js';
 import { twilioApiKeySid, twilioApiSecret } from '../twilioEnv.js';
+import { applyDistressScore } from '../unified/distressScore.js';
+import { inferMarket, zip5 } from '../unified/schema.js';
+import { readAbResults } from '../unified/abStore.js';
+import { readDailyTokenLog } from '../grok/dailyTokenLog.js';
+import { filterUnifiedLeads } from '../unified/filters.js';
+import { COLLECTIONS, matchBuyersForLead } from '../unified/schema.js';
 
 const COL = 'lead_agent_workspaces';
 const PROFILE_COL = 'employee_portal_profiles';
@@ -106,6 +113,17 @@ function serializeLead(id, data) {
     lastEmployeeEmail: data.lastEmployeeEmail ? String(data.lastEmployeeEmail) : '',
     callCount: data.callCount == null ? null : Number(data.callCount),
     callbackAt: stamp(data.callbackAt),
+    market: inferMarket(data),
+    zip: zip5(data.zip),
+    county: String(data.county || ''),
+    ownerName: String(data.ownerName || data.name || ''),
+    responseStatus: String(data.responseStatus || data.status || 'new'),
+    distressScore: Number(data.distressScore || 0),
+    distressReason: String(data.distressReason || ''),
+    distressBand: data.distressBand || '',
+    abVariant: data.abVariant || null,
+    matchedBuyerIds: Array.isArray(data.matchedBuyerIds) ? data.matchedBuyerIds : [],
+    lastOutreachAt: stamp(data.lastOutreachAt || data.lastContactAt),
   };
 }
 
@@ -328,7 +346,37 @@ async function listLeads(db, businessId) {
   const hit = cacheGet(key);
   if (hit) return hit;
   const snap = await leadsRef(db, businessId).limit(DESK_LEAD_LIMIT).get();
-  const leads = snap.docs.map((d) => serializeLead(d.id, d.data() || {})).sort(compareQueueLeads);
+  let leads = snap.docs.map((d) => serializeLead(d.id, d.data() || {}));
+  try {
+    const unifiedSnap = await db.collection(COLLECTIONS.leads).limit(DESK_LEAD_LIMIT).get();
+    if (!unifiedSnap.empty) {
+      const bySource = new Map();
+      for (const doc of unifiedSnap.docs) {
+        const data = doc.data() || {};
+        if (data.sourceLeadId) bySource.set(String(data.sourceLeadId), { id: doc.id, ...data });
+      }
+      leads = leads.map((lead) => {
+        const extra = bySource.get(lead.id);
+        return extra ? serializeLead(lead.id, { ...lead, ...extra, name: lead.name || extra.ownerName }) : lead;
+      });
+      for (const doc of unifiedSnap.docs) {
+        const data = doc.data() || {};
+        if (data.sourceLeadId && leads.some((l) => l.id === data.sourceLeadId)) continue;
+        if (leads.some((l) => l.propertyAddress && l.propertyAddress === data.propertyAddress && l.market === inferMarket(data))) {
+          continue;
+        }
+        leads.push(serializeLead(doc.id, { ...data, name: data.ownerName || data.name, phone: (data.phones || [])[0] || data.phone }));
+      }
+    }
+  } catch {
+    /* unified collection optional until migration */
+  }
+  leads = leads
+    .map((lead) => {
+      const scored = applyDistressScore(lead);
+      return { ...lead, distressScore: scored.distressScore, distressReason: scored.distressReason, distressBand: scored.distressBand };
+    })
+    .sort((a, b) => Number(b.distressScore || 0) - Number(a.distressScore || 0) || compareQueueLeads(a, b));
   return cacheSet(key, leads, DESK_TTL_MS);
 }
 
@@ -503,7 +551,11 @@ export function registerEmployeeDeskRoutes(app, db, requireEmployee) {
     const businessId = String(req.query.businessId || 'macrorei');
     if (!getDefaultBusiness(businessId)) return res.status(404).json({ error: 'Unknown list' });
     const business = await loadBusiness(db, businessId);
-    const leads = await listLeads(db, businessId);
+    const leads = filterUnifiedLeads(await listLeads(db, businessId), {
+      market: req.query.market,
+      zip: req.query.zip,
+      responseStatus: req.query.responseStatus,
+    });
     const open = leads.filter(isOpenLeadRow);
     const profileKey = `desk-profile:${user.uid}`;
     let profile = cacheGet(profileKey);
@@ -574,6 +626,9 @@ export function registerEmployeeDeskRoutes(app, db, requireEmployee) {
       line,
       grokSmsAgent: Boolean(process.env.XAI_API_KEY || process.env.GROK_API_KEY),
       outlook: outlookPublicStatus(profile),
+      abTest: await readAbResults(db).catch(() => null),
+      tokenUsage: await readDailyTokenLog(db).catch(() => null),
+      smsOpenerMode: business.smsOpenerMode || 'standard',
     });
   });
 
@@ -682,7 +737,8 @@ export function registerEmployeeDeskRoutes(app, db, requireEmployee) {
     const leads = await listLeads(db, businessId);
     const lead = nextOpenLead(leads);
     if (!lead) return res.json({ done: true, reason: 'no_leads' });
-    const body = String(req.body?.body || personalizeOutbound(business, lead)).slice(0, 480);
+    const opener = await resolveFirstOutbound({ business, lead, db });
+    const body = String(req.body?.body || opener.body || personalizeOutbound(business, lead)).slice(0, 480);
     try {
       const dispatch = await sendDeskOutboundSms({ business, lead, body, channel });
       if (dispatch.mode === 'phone') {
@@ -844,7 +900,8 @@ export function registerEmployeeDeskRoutes(app, db, requireEmployee) {
         failed.push({ leadId, error: nextQuota.reason || 'daily cap' });
         break;
       }
-      const body = personalizeOutbound(fresh, lead).slice(0, 480);
+      const opener = await resolveFirstOutbound({ business: fresh, lead, db });
+      const body = String(opener.body || personalizeOutbound(fresh, lead)).slice(0, 480);
       try {
         const dispatch = await sendDeskOutboundSms({ business: fresh, lead, body, channel });
         if (dispatch.mode === 'phone') {
@@ -885,7 +942,8 @@ export function registerEmployeeDeskRoutes(app, db, requireEmployee) {
     const quota = canSendOutbound(business);
     if (!quota.ok) return res.status(429).json({ error: quota.reason || 'Daily SMS cap', quota });
     const lead = serializeLead(snap.id, snap.data() || {});
-    const msgBody = body || personalizeOutbound(business, lead).slice(0, 480);
+    const opener = body ? { body } : await resolveFirstOutbound({ business, lead, db });
+    const msgBody = String(opener.body || personalizeOutbound(business, lead)).slice(0, 480);
     await recordOutbound(db, user, businessId, lead, msgBody, { sent: true, provider: 'phone' });
     const today = await bumpDay(db, user.uid, { texts: 1, lastLeadId: leadId, lastDisposition: 'texted' });
     return res.json({ ok: true, leadId, today, provider: 'phone' });

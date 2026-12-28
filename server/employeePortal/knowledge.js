@@ -39,5 +39,13 @@ If unsure, say so and point them to their team lead or hello@aibhive.com. Never 
 `;
 
 export function buildEmployeeChatSystem(extraContext = '') {
-  return `${EMPLOYEE_PORTAL_KNOWLEDGE}\n${extraContext}`.trim();
+  const compact = [
+    'You are the AiBhive employee assistant for MacroREI call-center staff.',
+    'Help with Oregon and Columbia SC seller outreach, opt-outs, callbacks, and the distressed-property guide.',
+    'Never invent prices or legal guarantees. Point legal questions to county officials and counsel.',
+    extraContext ? String(extraContext).slice(0, 700) : '',
+  ]
+    .filter(Boolean)
+    .join('\n');
+  return compact;
 }

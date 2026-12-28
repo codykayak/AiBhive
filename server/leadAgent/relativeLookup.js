@@ -1,6 +1,8 @@
 import { normalizePhone } from './smsProvider.js';
 import { resolvePropertyAddress } from './outboundMessage.js';
 import { getSerpApiKey } from '../intelCloudKeys.js';
+import { grokChatMessages } from '../socialPosts/grokProvider.js';
+import { applyTokenBudget } from '../grok/tokenBudget.js';
 
 function extractPhones(text) {
   const raw = String(text || '');
@@ -21,25 +23,32 @@ async function parseContactsWithGrok(snippetBlob, lead) {
   const key = process.env.XAI_API_KEY || process.env.GROK_API_KEY;
   if (!key) return null;
   const address = resolvePropertyAddress(lead);
-  const prompt = `From these web search snippets, list people who might be relatives or associates of the property owner at ${address} (owner: ${lead.name || 'unknown'}).
-Return ONLY JSON array: [{"name":"...","phone":"+1...","relationship":"spouse|child|sibling|other"}]
-Max 4 contacts. Only include entries with a plausible US phone. If none, return [].
+  const guarded = applyTokenBudget(
+    [
+      {
+        role: 'system',
+        content:
+          'List up to 4 relatives or associates from snippets. Return ONLY JSON array [{"name":"...","phone":"+1...","relationship":"spouse|child|sibling|other"}]. Empty array if none.',
+      },
+      {
+        role: 'user',
+        content: `Owner ${lead.name || 'unknown'} at ${address}. Snippets: ${snippetBlob.slice(0, 900)}`,
+      },
+    ],
+    { keepHistory: false },
+  );
 
-Snippets:
-${snippetBlob.slice(0, 6000)}`;
-
-  const res = await fetch('https://api.x.ai/v1/chat/completions', {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      model: 'grok-3-mini',
-      messages: [{ role: 'user', content: prompt }],
+  let text = '';
+  try {
+    text = await grokChatMessages(key, 'grok-3-mini', guarded.messages, {
       temperature: 0.2,
-    }),
-  });
-  if (!res.ok) return null;
-  const data = await res.json();
-  const text = data.choices?.[0]?.message?.content || '';
+      max_tokens: 220,
+      site: 'relative_lookup',
+      strictBudget: true,
+    });
+  } catch {
+    return null;
+  }
   const match = text.match(/\[[\s\S]*\]/);
   if (!match) return [];
   try {

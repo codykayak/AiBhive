@@ -22,6 +22,7 @@ object LeadAgentApi {
     val pendingId: String?,
     val pendingTo: String?,
     val pendingBody: String?,
+    val abTestMode: Boolean = false,
   )
 
   data class TestOutcome(val result: String, val error: String)
@@ -194,6 +195,7 @@ object LeadAgentApi {
       pendingId = pending?.optString("id")?.ifBlank { null },
       pendingTo = pending?.optString("to")?.ifBlank { null },
       pendingBody = pending?.optString("body")?.ifBlank { null },
+      abTestMode = res.optBoolean("abTestWindow") || res.optString("smsOpenerMode") == "ab_test",
     )
   }
 
@@ -538,6 +540,7 @@ object LeadAgentApi {
       pendingId = null,
       pendingTo = null,
       pendingBody = null,
+      abTestMode = obj.optString("smsOpenerMode") == "ab_test",
     )
   }
 }

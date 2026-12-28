@@ -2,6 +2,8 @@ import { FieldValue } from 'firebase-admin/firestore';
 import { verifyHiveAuth } from '../hiveAuth.js';
 import { isAdminEmail } from '../hiveAdmin.js';
 import { grokChatMessages } from '../socialPosts/grokProvider.js';
+import { applyTokenBudget } from '../grok/tokenBudget.js';
+import { registerUnifiedRoutes } from '../unified/routes.js';
 import { buildEmployeeChatSystem } from './knowledge.js';
 import {
   buildDistressedGuideChatContext,
@@ -81,6 +83,7 @@ export function registerEmployeePortalRoutes(app, db) {
   registerEmployeeDeskRoutes(app, db, requireEmployee);
   registerGoogleCalendarRoutes(app, db, requireEmployee);
   registerOutlookMailRoutes(app, db, requireEmployee);
+  registerUnifiedRoutes(app, db, { requireEmployee });
   app.get('/api/employee-portal/me', async (req, res) => {
     const user = await requireEmployee(req, res, db);
     if (!user) return;
@@ -193,9 +196,8 @@ export function registerEmployeePortalRoutes(app, db) {
   app.post('/api/employee-portal/chat', async (req, res) => {
     const user = await requireEmployee(req, res, db);
     if (!user) return;
-    const message = String(req.body?.message || '').trim().slice(0, 4000);
+    const message = String(req.body?.message || '').trim().slice(0, 1100);
     if (!message) return res.status(400).json({ error: 'Message required' });
-    const history = Array.isArray(req.body?.history) ? req.body.history.slice(-12) : [];
     const guideState = String(req.body?.guideState || '').trim().toUpperCase().slice(0, 2) || undefined;
 
     const apiKey = grokKey();
@@ -207,22 +209,26 @@ export function registerEmployeePortalRoutes(app, db) {
     }
 
     const guideContext = buildDistressedGuideChatContext(message, { stateCode: guideState });
-    const messages = [
-      {
-        role: 'system',
-        content: buildEmployeeChatSystem(
-          `Employee signed in as ${user.email}.\n${guideContext}`.trim(),
-        ),
-      },
-      ...history.map((m) => ({
-        role: m.role === 'assistant' ? 'assistant' : 'user',
-        content: String(m.content || '').slice(0, 2000),
-      })),
-      { role: 'user', content: message },
-    ];
+    const guarded = applyTokenBudget(
+      [
+        {
+          role: 'system',
+          content: buildEmployeeChatSystem(
+            `Employee signed in as ${user.email}.\n${guideContext}`.trim(),
+          ),
+        },
+        { role: 'user', content: message },
+      ],
+      { keepHistory: false },
+    );
 
     try {
-      const { text } = await grokChatMessages(apiKey, messages, { temperature: 0.35, maxTokens: 700 });
+      const text = await grokChatMessages(apiKey, process.env.GROK_CHAT_MODEL || 'grok-3-mini', guarded.messages, {
+        temperature: 0.35,
+        max_tokens: 400,
+        site: 'employee_chat',
+        strictBudget: true,
+      });
       const reply = String(text || '').trim() || 'I could not generate a reply — try rephrasing.';
       await db
         .collection(PROFILE_COL)

@@ -27,6 +27,7 @@ export const DEFAULT_BUSINESSES: Business[] = [
     sendWindowEnd: 20,
     sendTimezone: 'America/Los_Angeles',
     sendWindowTimezone: 'America/Los_Angeles',
+    smsOpenerMode: 'standard',
     outboundTemplate:
       "my name is Cody, I'm a real estate investor in Eugene. I'm wondering if you still own the property at {address} and if you may be interested in selling it?",
     greeting:

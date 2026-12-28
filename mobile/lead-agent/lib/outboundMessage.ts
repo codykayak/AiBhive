@@ -1,5 +1,6 @@
 import type { Business, Lead } from './types';
 import { formatSmsFirstName } from './nameFormatting';
+import { assignVariant, fallbackOpener, openerMode } from './abOpener';
 
 const MACROREI_TEMPLATE =
   "my name is Cody, I'm a real estate investor in Eugene. I'm wondering if you still own the property at {address} and if you may be interested in selling it?";
@@ -23,6 +24,9 @@ export function resolvePropertyAddress(lead: Lead): string {
 }
 
 export function personalizeOutbound(business: Business, lead: Lead): string {
+  if (openerMode(business) === 'ab_test') {
+    return fallbackOpener(assignVariant(lead.id), lead);
+  }
   const address = resolvePropertyAddress(lead);
   const prefix = ownerNamePrefix(lead.name);
   const useMacrorei =

@@ -6,6 +6,7 @@ import {
   fetchAutomationStatus,
   fetchInboundDrafts,
   fetchInboundLog,
+  fetchAbStatus,
   startServerAutomation,
 } from '../../lib/api';
 import { sendNextLeadNow, startAutomation, stopAutomation } from '../../lib/automationRunner';
@@ -28,6 +29,7 @@ export default function AutoSmsScreen() {
   const [dailyLimit, setDailyLimit] = useState(40);
   const [serverOn, setServerOn] = useState<boolean | null>(null);
   const [windowLabel, setWindowLabel] = useState('8 AM–9 PM PT');
+  const [abLabel, setAbLabel] = useState('A/B: standard openers');
   const [detail, setDetail] = useState('');
   const [error, setError] = useState('');
   const [drafts, setDrafts] = useState<DraftRow[]>([]);
@@ -41,6 +43,16 @@ export default function AutoSmsScreen() {
       setServerOn(remote?.automationEnabled !== false);
     } catch {
       /* keep last */
+    }
+    try {
+      const ab = await fetchAbStatus();
+      setAbLabel(
+        ab.winner
+          ? `A/B winner: ${ab.winner}`
+          : `A/B testing · fact ${ab.variants?.property_fact?.sends || 0} / gap ${ab.variants?.curiosity_gap?.sends || 0}`,
+      );
+    } catch {
+      /* offline */
     }
     if (KeepAlive) {
       const status = await KeepAlive.getStatus().catch(() => null);
@@ -72,9 +84,13 @@ export default function AutoSmsScreen() {
   useEffect(() => {
     if (active?.dailySmsLimit) setDailyLimit(active.dailySmsLimit);
     if (active) {
-      const start = active.sendWindowStart ?? 8;
-      const end = active.sendWindowEnd ?? 21;
-      setWindowLabel(`${start}:00–${end}:00 ${businessZone(active)}`);
+      if (active.smsOpenerMode === 'ab_test') {
+        setWindowLabel('Tue–Thu 10:00–11:30 AM PT (A/B test)');
+      } else {
+        const start = active.sendWindowStart ?? 8;
+        const end = active.sendWindowEnd ?? 21;
+        setWindowLabel(`${start}:00–${end}:00 ${businessZone(active)}`);
+      }
     }
   }, [active]);
 
@@ -173,6 +189,7 @@ export default function AutoSmsScreen() {
           Sent today <Text style={styles.statEm}>{sentToday}</Text> / {dailyLimit}
         </Text>
         <Text style={styles.meta}>Send window: {windowLabel}</Text>
+        <Text style={styles.meta}>{abLabel}</Text>
         <Text style={styles.meta}>Server: {serverOn === false ? 'OFF' : serverOn ? 'ON' : 'checking…'}</Text>
         {detail ? <Text style={styles.detail}>{detail}</Text> : null}
         {error ? <Text style={styles.error}>{error}</Text> : null}

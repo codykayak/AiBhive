@@ -70,17 +70,29 @@ object AutomationClock {
     nextEligibleAt: Long = 0L,
     startHourWeekend: Int = 11,
     nowCal: Calendar = now(),
+    abTestMode: Boolean = false,
   ): Decision {
+    if (abTestMode) {
+      val day = nowCal.get(Calendar.DAY_OF_WEEK)
+      val mins = hour(nowCal) * 60 + nowCal.get(Calendar.MINUTE)
+      val inDays = day == Calendar.TUESDAY || day == Calendar.WEDNESDAY || day == Calendar.THURSDAY
+      if (!inDays || mins < 10 * 60) {
+        return Decision(false, 15 * 60_000L, "A/B window is Tue–Thu 10:00–11:30 AM Pacific")
+      }
+      if (mins >= 11 * 60 + 30) {
+        return Decision(false, 15 * 60_000L, "A/B window closed")
+      }
+    }
     val start = effectiveStart(startHour, startHourWeekend, nowCal)
     val end = clampEnd(start, endHour)
     val hourNow = hour(nowCal)
     if (hourNow < WAKE_HOUR) {
       return Decision(false, millisUntil(WAKE_HOUR, 0, nowCal), "waiting until 6:00 AM Pacific")
     }
-    if (hourNow >= end) {
+    if (!abTestMode && hourNow >= end) {
       return Decision(false, millisUntil(WAKE_HOUR, 0, nowCal), "send window closed")
     }
-    if (hourNow < start) {
+    if (!abTestMode && hourNow < start) {
       return Decision(false, millisUntil(start, 0, nowCal), "waiting for send window ($start:00)")
     }
     if (target <= 0 || sentAlready >= target) {

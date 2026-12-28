@@ -5,6 +5,8 @@ import {
   apiFetchBusinesses,
   checkLeadAgentHealth,
   fetchSkipTraceStatus,
+  fetchAbStatus,
+  fetchTokenUsage,
   refreshBusinessRag,
   saveFullBusiness,
 } from '../../lib/api';
@@ -54,6 +56,9 @@ export default function SettingsScreen() {
   const [workOn, setWorkOn] = useState(false);
   const [heartbeat, setHeartbeat] = useState('');
   const [traceSpend, setTraceSpend] = useState('');
+  const [openerMode, setOpenerMode] = useState<'standard' | 'ab_test'>('standard');
+  const [abStatus, setAbStatus] = useState('');
+  const [tokenLine, setTokenLine] = useState('');
 
   useEffect(() => {
     if (!active) return;
@@ -66,6 +71,7 @@ export default function SettingsScreen() {
     setMaxDelay(String(active.maxDelayMinutes ?? 1.5));
     setWindowStart(String(active.sendWindowStart ?? 8));
     setWindowEnd(String(active.sendWindowEnd ?? 21));
+    setOpenerMode(active.smsOpenerMode === 'ab_test' ? 'ab_test' : 'standard');
     setProvider(active.smsProvider || 'phone');
     setTwilioSid(active.twilioSid || '');
     setTwilioFrom(active.twilioFrom || '');
@@ -99,6 +105,22 @@ export default function SettingsScreen() {
       } catch (e) {
         setTraceSpend(String(e));
       }
+      try {
+        const ab = await fetchAbStatus();
+        setAbStatus(
+          `A/B winner: ${ab.winner || 'testing'} · fact ${Math.round((ab.variants?.property_fact?.replyRate || 0) * 100)}% · gap ${Math.round((ab.variants?.curiosity_gap?.replyRate || 0) * 100)}%`,
+        );
+      } catch {
+        setAbStatus('A/B status unavailable offline.');
+      }
+      try {
+        const tokens = await fetchTokenUsage();
+        setTokenLine(
+          `Grok today: ${tokens.requestCount || 0} calls · ${tokens.totalTokens || 0} tokens · ${tokens.quotaPct || 0}% of quota`,
+        );
+      } catch {
+        setTokenLine('Token counter unavailable offline.');
+      }
     })();
   }, [active?.id]);
 
@@ -114,6 +136,7 @@ export default function SettingsScreen() {
       maxDelayMinutes: Number(maxDelay) || 1.5,
       sendWindowStart: Number(windowStart) || 8,
       sendWindowEnd: Number(windowEnd) || 21,
+      smsOpenerMode: openerMode,
       smsProvider: provider,
       twilioSid,
       twilioFrom,
@@ -200,6 +223,20 @@ export default function SettingsScreen() {
       <TextInput style={styles.input} keyboardType="number-pad" value={windowStart} onChangeText={setWindowStart} />
       <Text style={styles.label}>Send window end hour</Text>
       <TextInput style={styles.input} keyboardType="number-pad" value={windowEnd} onChangeText={setWindowEnd} />
+      <Text style={styles.section}>SMS opener A/B test</Text>
+      <Text style={styles.hint}>
+        Standard keeps the usual weekday/weekend send window. A/B test sends property-specific openers under 120 characters, Tuesday–Thursday 10:00–11:30 AM Pacific.
+      </Text>
+      <View style={styles.row}>
+        <Pressable style={[styles.chip, openerMode === 'standard' && styles.chipOn]} onPress={() => setOpenerMode('standard')}>
+          <Text style={styles.chipText}>Standard</Text>
+        </Pressable>
+        <Pressable style={[styles.chip, openerMode === 'ab_test' && styles.chipOn]} onPress={() => setOpenerMode('ab_test')}>
+          <Text style={styles.chipText}>A/B test window</Text>
+        </Pressable>
+      </View>
+      <Text style={styles.hint}>{abStatus || 'A/B status loads from the server.'}</Text>
+      <Text style={styles.hint}>{tokenLine}</Text>
 
       <Text style={styles.section}>Messages</Text>
       <Text style={styles.label}>Greeting (first SMS)</Text>

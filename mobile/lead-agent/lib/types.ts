@@ -26,6 +26,7 @@ export type Business = {
   sendWindowEnd?: number;
   sendTimezone?: string;
   sendWindowTimezone?: string;
+  smsOpenerMode?: 'standard' | 'ab_test';
   greeting?: string;
   outboundTemplate?: string;
   escalationKeywords?: string[];
