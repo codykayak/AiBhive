@@ -127,6 +127,7 @@ class AutomationKeepAliveService : Service() {
           maxDelayMin = beat.maxDelay,
           nextEligibleAt = LeadAgentStore.nextEligibleAt(this),
           startHourWeekend = beat.startHourWeekend,
+          abTestMode = beat.abTestMode,
         )
         if (!decision.send) {
           show("${decision.reason} · $sent/$target today")

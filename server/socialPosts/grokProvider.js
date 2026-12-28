@@ -1,4 +1,13 @@
+import { applyTokenBudget } from '../grok/tokenBudget.js';
+import { recordGrokUsage, usageFromResponse } from '../grok/dailyTokenLog.js';
+
 const XAI_BASE = 'https://api.x.ai/v1';
+
+let grokLogDb = null;
+
+export function setGrokLogDb(db) {
+  grokLogDb = db || null;
+}
 
 const CHAT_MODEL_FALLBACKS = [
   process.env.GROK_CHAT_MODEL,
@@ -63,8 +72,16 @@ function normalizeMessages(messages) {
 
 async function grokChatMessagesOnce(apiKey, model, messages, opts = {}) {
   const temperature = typeof opts.temperature === 'number' ? opts.temperature : 0.6;
-  const max_tokens = typeof opts.max_tokens === 'number' ? opts.max_tokens : 4096;
-  const normalized = normalizeMessages(messages);
+  const max_tokens =
+    typeof opts.max_tokens === 'number'
+      ? opts.max_tokens
+      : typeof opts.maxTokens === 'number'
+        ? opts.maxTokens
+        : 4096;
+  const budgeted = applyTokenBudget(normalizeMessages(messages), {
+    keepHistory: Boolean(opts.keepHistory),
+  });
+  const normalized = budgeted.messages;
 
   const res = await fetch(`${XAI_BASE}/chat/completions`, {
     method: 'POST',
@@ -90,6 +107,8 @@ async function grokChatMessagesOnce(apiKey, model, messages, opts = {}) {
   }
   const text = data.choices?.[0]?.message?.content?.trim();
   if (!text) throw new Error('Empty response from Grok.');
+  const usage = usageFromResponse(data, normalized, text);
+  recordGrokUsage(opts.db || grokLogDb, { ...usage, site: opts.site || model }).catch(() => {});
   return text;
 }
 
@@ -105,6 +124,12 @@ export async function grokChat(apiKey, model, prompt, system = '') {
  * Pass opts.vision=true when messages include image_url parts.
  */
 export async function grokChatMessages(apiKey, model, messages, opts = {}) {
+  // Older call sites passed (apiKey, messages, opts). Accept that shape too.
+  if (Array.isArray(model) && (messages == null || !Array.isArray(messages))) {
+    opts = messages && typeof messages === 'object' ? messages : {};
+    messages = model;
+    model = process.env.GROK_CHAT_MODEL || 'grok-3-mini';
+  }
   const hasImage = opts.vision ?? messagesIncludeImage(messages);
   const chain = uniqueModels([
     model,

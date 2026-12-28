@@ -4,6 +4,8 @@ import { classifyInboundText } from './inboundClassify.js';
 import { invalidateBusiness } from './readCache.js';
 import { findLeadDocByPhone, hasPendingPhones, leadPhoneEntries, phoneKey as queuePhoneKey } from './phoneQueue.js';
 import { todayKey } from './automation.js';
+import { recordAbEvent, logOutreach } from '../unified/abStore.js';
+import { inferMarket, zip5 } from '../unified/schema.js';
 import {
   LAUREN_BUYER_ID,
   autoReplySettings,
@@ -363,6 +365,21 @@ export async function handleCategorizedInbound(db, uid, businessId, business, pa
       patch.status = 'replied';
       patch.agentPaused = true;
     }
+    if (lead?.abVariant) {
+      if (plan.dnc) await recordAbEvent(db, lead.abVariant, 'opt_out');
+      else if (plan.hot) await recordAbEvent(db, lead.abVariant, 'hot');
+      else await recordAbEvent(db, lead.abVariant, 'reply');
+    }
+    await logOutreach(db, {
+      leadId,
+      market: inferMarket(lead || {}),
+      zip: zip5(lead?.zip),
+      abVariant: lead?.abVariant || null,
+      direction: 'inbound',
+      channel: 'sms',
+      body,
+      phone,
+    });
     if (!leadId && (plan.dnc || plan.hot || plan.closeLead) && phone) {
       leadId = randomUUID();
       patch.phone = phone;

@@ -171,6 +171,7 @@ function AnimatedRoutes() {
             <Route path="/rv/enterprise" element={<RvEnterprisePage />} />
             <Route path="/rv/inventory" element={<RvInventoryPage />} />
             <Route path="/employee" element={<EmployeePortalPage />} />
+            <Route path="/employees" element={<EmployeePortalPage />} />
             <Route path="/intel-gathering" element={<AppRedirect to="/app/research" />} />
             <Route path="/research" element={<AppRedirect to="/app/research" />} />
             <Route path="/app/build" element={<AppRedirect to="/hive-apps/build" />} />
@@ -256,7 +257,7 @@ function AppShell() {
   const isHomeworkRoute = pathname.startsWith('/homework');
   const isDiagnoseAppRoute = pathname.startsWith('/diagnose/app');
   const isPrivateRoute = isAdminRoute || isProsAdminRoute || isHomeworkRoute || isDiagnoseAppRoute;
-  const isEmployeeRoute = pathname.startsWith('/employee');
+  const isEmployeeRoute = pathname.startsWith('/employee') || pathname.startsWith('/employees');
   const isBiddingRoute = pathname.startsWith('/bidding');
   const isEmbedRoute = pathname.startsWith('/hive-apps/embed') || pathname.startsWith('/rv/embed');
   const isPlantsMobileShell = pathname.startsWith('/plants') && isPlantsMobileApp();

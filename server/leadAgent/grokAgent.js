@@ -1,43 +1,25 @@
 import { grokChatMessages } from '../socialPosts/grokProvider.js';
 import { isOptOutMessage } from './smsProvider.js';
-import { getWebsiteRagContext } from './ragKnowledge.js';
 import { personalizeOutbound } from './outboundMessage.js';
 import {
   buildEscalationSmsReply,
   resolveCallbackOffer,
-  schedulingPromptBlock,
 } from './escalationOps.js';
+import { applyTokenBudget } from '../grok/tokenBudget.js';
+import { resolveOutboundOpener } from '../unified/generateOpener.js';
 
 function getXaiKey() {
   return process.env.XAI_API_KEY || process.env.GROK_API_KEY || '';
 }
 
-async function buildSystemPrompt(business, lead, ragOpts = {}) {
-  const rag = await getWebsiteRagContext(business.id, ragOpts).catch(() => '');
+function buildSystemPrompt(business, lead) {
   return [
-    `You are the SMS agent for ${business.name}.`,
-    business.tagline || '',
-    '',
-    'RULES:',
-    '- Reply in ONE short SMS (under 320 characters). Plain text only.',
-    '- Sound human, not robotic. One question max per message.',
-    '- Never argue. If they say STOP/UNSUBSCRIBE, reply once: "Understood — removed. Reply START to opt back in."',
-    '- If they want an appointment or to talk to a human, use CALLBACK SCHEDULING lines below (not a generic "we will call you").',
-    '- Use WEBSITE RAG below for facts; do not invent offers or prices not in RAG.',
-    '',
-    `GREETING (first outbound): ${business.greeting || ''}`,
-    `ESCALATION TRIGGERS (also schedule callback): ${(business.escalationKeywords || []).join(', ')}`,
-    '',
-    schedulingPromptBlock(business),
-    '',
-    'COMPANY KNOWLEDGE (static):',
-    business.knowledge || '',
-    '',
-    rag ? `WEBSITE RAG:\n${rag}` : '',
-    '',
-    lead?.notes ? `LEAD NOTES: ${lead.notes}` : '',
-    lead?.propertyAddress ? `PROPERTY: ${lead.propertyAddress}` : '',
-    lead?.name ? `LEAD NAME: ${lead.name}` : '',
+    `SMS agent for ${business.name || 'MacroREI'}.`,
+    'Reply in ONE SMS under 320 characters. Plain text. One question max.',
+    'If STOP, reply: Understood — removed. Reply START to opt back in.',
+    'If they want a call or appointment, offer a callback. Do not invent prices.',
+    lead?.propertyAddress ? `Property: ${String(lead.propertyAddress).slice(0, 80)}` : '',
+    lead?.name ? `Lead: ${String(lead.name).slice(0, 40)}` : '',
   ]
     .filter(Boolean)
     .join('\n');
@@ -81,21 +63,38 @@ export async function generateSmsReply({ business, lead, history, inbound }) {
     };
   }
 
-  const system = await buildSystemPrompt(business, lead);
-  const messages = [
-    { role: 'system', content: system },
-    ...(history || []).slice(-12).map((m) => ({
-      role: m.role === 'assistant' ? 'assistant' : 'user',
-      content: m.text,
-    })),
-    { role: 'user', content: inbound },
-  ];
+  const lastOutbound = [...(history || [])].reverse().find((m) => m.role === 'assistant');
+  const user = [
+    lastOutbound?.text ? `Our last text: ${String(lastOutbound.text).slice(0, 160)}` : '',
+    `Inbound: ${String(inbound || '').slice(0, 400)}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+  const guarded = applyTokenBudget(
+    [
+      { role: 'system', content: buildSystemPrompt(business, lead) },
+      { role: 'user', content: user },
+    ],
+    { keepHistory: false },
+  );
 
-  const { text } = await grokChatMessages(apiKey, messages, { temperature: 0.4, maxTokens: 180 });
+  const text = await grokChatMessages(apiKey, process.env.GROK_CHAT_MODEL || 'grok-3-mini', guarded.messages, {
+    temperature: 0.4,
+    max_tokens: 180,
+    site: 'sms_reply',
+    strictBudget: true,
+  });
   const reply = String(text || '').trim().slice(0, 480);
   return { reply: reply || business.greeting, escalated: false, optedOut: false };
 }
 
-export async function generateFirstOutbound({ business, lead }) {
-  return personalizeOutbound(business, lead);
+export async function generateFirstOutbound({ business, lead, db } = {}) {
+  const fallback = personalizeOutbound(business, lead);
+  const resolved = await resolveOutboundOpener({ db, business, lead, fallbackBody: fallback });
+  return resolved.body;
+}
+
+export async function resolveFirstOutbound({ business, lead, db } = {}) {
+  const fallback = personalizeOutbound(business, lead);
+  return resolveOutboundOpener({ db, business, lead, fallbackBody: fallback });
 }

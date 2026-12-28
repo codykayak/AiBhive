@@ -25,6 +25,7 @@ export const DEFAULT_BUSINESSES = [
     sendWindowEnd: 20,
     sendTimezone: 'America/Los_Angeles',
     sendWindowTimezone: 'America/Los_Angeles',
+    smsOpenerMode: 'standard',
     outreachMaxOwnerTouches: 2,
     outreachMinHoursBetweenTouches: 48,
     outreachRelativeCooldownHours: 72,

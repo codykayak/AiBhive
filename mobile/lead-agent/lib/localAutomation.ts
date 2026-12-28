@@ -70,6 +70,26 @@ export function sendWindowBounds(business: Business, now = new Date()) {
 }
 
 export function isWithinSendWindow(business: Business, now = new Date()) {
+  if (business.smsOpenerMode === 'ab_test') {
+    const tz = businessZone(business);
+    try {
+      const weekday = new Intl.DateTimeFormat('en-US', { timeZone: tz, weekday: 'short' }).format(now);
+      if (!['Tue', 'Wed', 'Thu'].includes(weekday)) return false;
+      const parts = new Intl.DateTimeFormat('en-US', {
+        timeZone: tz,
+        hour: 'numeric',
+        minute: 'numeric',
+        hour12: false,
+      }).formatToParts(now);
+      let hour = Number(parts.find((p) => p.type === 'hour')?.value);
+      const minute = Number(parts.find((p) => p.type === 'minute')?.value);
+      if (hour === 24) hour = 0;
+      const mins = hour * 60 + minute;
+      return mins >= 10 * 60 && mins < 11 * 60 + 30;
+    } catch {
+      return false;
+    }
+  }
   const hour = hourInTimezone(business, now);
   const { start, end } = sendWindowBounds(business, now);
   return hour >= start && hour < end;

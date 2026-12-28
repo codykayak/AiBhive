@@ -58,11 +58,11 @@ export async function classifyInboundText(inbound, context = {}) {
   if (!apiKey) return ruled;
   try {
     const model = process.env.GROK_CHAT_MODEL || 'grok-3-mini';
-    const outbound = String(context.lastOutbound || '').slice(0, 400);
+    const outbound = String(context.lastOutbound || '').slice(0, 160);
     const user = [
-      context.knownOutreach ? 'This number belongs to a homeowner we already texted about selling a property.' : 'Unknown or unsolicited sender.',
+      context.knownOutreach ? 'Known homeowner we already texted about selling.' : 'Unknown or unsolicited sender.',
       outbound ? `Our last outbound text: ${outbound}` : '',
-      `Inbound reply: ${text.slice(0, 1000)}`,
+      `Inbound reply: ${text.slice(0, 400)}`,
     ]
       .filter(Boolean)
       .join('\n');
@@ -73,7 +73,7 @@ export async function classifyInboundText(inbound, context = {}) {
         { role: 'system', content: CLASSIFY_PROMPT },
         { role: 'user', content: user },
       ],
-      { temperature: 0, max_tokens: 280 },
+      { temperature: 0, max_tokens: 280, site: 'inbound_classify', strictBudget: true },
     );
     const parsed = parseClassification(reply, text, context);
     if ((parsed.category === 'other' || Number(parsed.confidence) < 0.75) && ruled.category !== 'other') {

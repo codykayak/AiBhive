@@ -101,6 +101,8 @@ export function automationStatusPayload(business, businessId) {
     sendWindowStart: settings.weekdayStart,
     sendWindowStartWeekend: settings.weekendStart,
     sendWindowEnd: settings.end,
+    smsOpenerMode: String(business?.smsOpenerMode || 'standard'),
+    abTestWindow: String(business?.smsOpenerMode || '') === 'ab_test',
     effectiveSendWindowStart: settings.start,
     weekend: settings.weekend,
     minDelayMinutes: Number(business?.minDelayMinutes ?? 6),
@@ -262,6 +264,8 @@ export async function recordAutomationHeartbeat(db, { uid, businessId, body = {}
       weekend: status.weekend,
       minDelayMinutes: status.minDelayMinutes,
       maxDelayMinutes: status.maxDelayMinutes,
+      smsOpenerMode: status.smsOpenerMode,
+      abTestWindow: status.abTestWindow,
       pendingCommand: status.pendingCommand,
       ack: null,
     };
@@ -323,6 +327,8 @@ export async function recordAutomationHeartbeat(db, { uid, businessId, body = {}
     weekend: status.weekend,
     minDelayMinutes: status.minDelayMinutes,
     maxDelayMinutes: status.maxDelayMinutes,
+    smsOpenerMode: status.smsOpenerMode,
+    abTestWindow: status.abTestWindow,
     pendingCommand: status.pendingCommand,
     ack: commandId ? publicCommand(command) : null,
   };

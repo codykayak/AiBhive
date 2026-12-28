@@ -91,6 +91,17 @@ test('remote test texts can only go to the MacroREI owner number', () => {
   assert.throws(() => resolveTestSend('manydoors', { id: 'manydoors' }, { to: '+15413212630' }), /no owner number/);
 });
 
+test('A/B opener mode uses Tuesday-Thursday 10:00-11:30 Pacific and standard mode keeps weekday defaults', () => {
+  const ab = { id: 'macrorei', sendTimezone: 'America/Los_Angeles', smsOpenerMode: 'ab_test' };
+  const standard = { id: 'macrorei', sendTimezone: 'America/Los_Angeles' };
+  // Tuesday 10:00 AM PST = 18:00Z
+  assert.equal(isWithinSendWindow(ab, new Date('2026-12-08T18:00:00.000Z')), true);
+  assert.equal(isWithinSendWindow(ab, new Date('2026-12-08T19:29:00.000Z')), true);
+  assert.equal(isWithinSendWindow(ab, new Date('2026-12-08T19:30:00.000Z')), false);
+  assert.equal(isWithinSendWindow(ab, new Date('2026-12-07T18:00:00.000Z')), false);
+  assert.equal(isWithinSendWindow(standard, MONDAY_9AM), true);
+});
+
 test('pickNextLead resolves property addresses and prefers MacroREI rows that have one', () => {
   const business = { id: 'macrorei' };
   const leads = [

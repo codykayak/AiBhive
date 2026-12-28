@@ -53,6 +53,19 @@ fun main() {
   check("no send before 9", !AutomationClock.decide(0, 15, 9, 20, 0, 6, 15, nowCal = pacific(8, 59)).send)
   check("no send at 8 PM", !AutomationClock.decide(0, 15, 9, 20, 0, 6, 15, nowCal = pacific(20, 0)).send)
 
+  val tue1030 = pacific(10, 30)
+  check("A/B window sends Tuesday 10:30", AutomationClock.decide(0, 15, 9, 20, 0, 6, 15, nowCal = tue1030, abTestMode = true).send)
+  val tue0945 = pacific(9, 45)
+  check("A/B window waits before 10:00", !AutomationClock.decide(0, 15, 9, 20, 0, 6, 15, nowCal = tue0945, abTestMode = true).send)
+  val tue1130 = pacific(11, 30)
+  check("A/B window closed at 11:30", !AutomationClock.decide(0, 15, 9, 20, 0, 6, 15, nowCal = tue1130, abTestMode = true).send)
+  val monday = AutomationClock.now().apply {
+    set(2026, Calendar.DECEMBER, 7, 10, 30, 0)
+    set(Calendar.MILLISECOND, 0)
+  }
+  check("A/B window closed on Monday", !AutomationClock.decide(0, 15, 9, 20, 0, 6, 15, nowCal = monday, abTestMode = true).send)
+  check("standard mode still sends Monday 10:30", AutomationClock.decide(0, 15, 9, 20, 0, 6, 15, nowCal = monday).send)
+
   // A full weekday at 6-15 min spacing reaches 15 well before 8 PM.
   var t = pacific(9, 0).timeInMillis
   var sent = 0

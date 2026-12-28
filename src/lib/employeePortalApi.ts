@@ -72,6 +72,17 @@ export type DeskLead = {
   grokVoiceInterest?: boolean;
   lastEmployeeEmail?: string;
   callCount?: number | null;
+  market?: string;
+  zip?: string;
+  county?: string;
+  ownerName?: string;
+  responseStatus?: string;
+  distressScore?: number;
+  distressReason?: string;
+  distressBand?: string;
+  abVariant?: string | null;
+  matchedBuyerIds?: string[];
+  lastOutreachAt?: string | null;
 };
 
 export type DeskCallLog = {
@@ -186,6 +197,23 @@ export type EmployeeDeskSnapshot = {
   today: { date: string; calls: number; texts: number; lastLeadId: string | null; lastDisposition: string | null };
   line: { smsReady: boolean; voiceReady: boolean; from: string };
   grokSmsAgent?: boolean;
+  smsOpenerMode?: string;
+  abTest?: {
+    winner: string | null;
+    promoted: boolean;
+    reason: string;
+    variants: Record<string, { sends: number; replies: number; hotReplies: number; optOuts: number; replyRate: number }>;
+  } | null;
+  tokenUsage?: {
+    date: string;
+    requestCount: number;
+    promptTokens: number;
+    completionTokens: number;
+    totalTokens: number;
+    quota: number;
+    quotaPct: number;
+  } | null;
+  smsOpenerMode?: string;
   outlook?: {
     configured: boolean;
     connected: boolean;
@@ -287,8 +315,24 @@ export async function refreshEmployeeRag(user: User, businessId = 'macrorei') {
   }) as Promise<{ ok: boolean; refreshedAt: string }>;
 }
 
-export async function fetchEmployeeDesk(user: User, businessId = 'macrorei') {
-  return portalFetch(`/api/employee-portal/desk?businessId=${encodeURIComponent(businessId)}`, user) as Promise<EmployeeDeskSnapshot>;
+export async function fetchEmployeeDesk(
+  user: User,
+  businessId = 'macrorei',
+  filters: { market?: string; zip?: string; responseStatus?: string } = {},
+) {
+  const params = new URLSearchParams({ businessId });
+  if (filters.market) params.set('market', filters.market);
+  if (filters.zip) params.set('zip', filters.zip);
+  if (filters.responseStatus) params.set('responseStatus', filters.responseStatus);
+  return portalFetch(`/api/employee-portal/desk?${params.toString()}`, user) as Promise<EmployeeDeskSnapshot>;
+}
+
+export async function importUnifiedLists(user: User, payload: { leads?: unknown[]; buyers?: unknown[] }) {
+  return portalFetch('/api/unified/import', user, { method: 'POST', body: JSON.stringify(payload) });
+}
+
+export async function migrateUnifiedFirestore(user: User) {
+  return portalFetch('/api/unified/migrate', user, { method: 'POST', body: JSON.stringify({}) });
 }
 
 export type SmsSendChannel = 'auto' | 'phone' | 'twilio';
