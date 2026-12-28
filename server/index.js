@@ -96,6 +96,7 @@ import { registerResearchLabRoutes } from './researchLabRoutes.js';
 import { registerProsRoutes } from './prosRoutes.js';
 import { registerLeadAgentRoutes } from './leadAgent/routes.js';
 import { loadTracerfyApiKeyFromSecretManager } from './leadAgent/tracerfySecret.js';
+import { loadSendgridApiKeyFromSecretManager } from './leadAgent/sendgridSecret.js';
 import {
   leadAgentIosInstallHtml,
   resolveLeadAgentIosInstallUrl,
@@ -3650,11 +3651,12 @@ app.get('*', (req, res) => {
 
 app.use(httpErrorMiddleware);
 
-loadTracerfyApiKeyFromSecretManager()
-  .catch(() => {})
-  .finally(() => {
-    app.listen(port, () => {
-      console.log(`Server is running on port ${port}`);
-      startWeeklyGrokModelRefresh();
-    });
+Promise.all([
+  loadTracerfyApiKeyFromSecretManager().catch(() => {}),
+  loadSendgridApiKeyFromSecretManager().catch(() => {}),
+]).finally(() => {
+  app.listen(port, () => {
+    console.log(`Server is running on port ${port}`);
+    startWeeklyGrokModelRefresh();
   });
+});

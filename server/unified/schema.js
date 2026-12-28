@@ -97,6 +97,10 @@ export function toUnifiedBuyer(row = {}) {
     estimatedBuyBox: row.estimatedBuyBox || row.buyBox || null,
     county: String(row.county || '').trim(),
     phones: Array.isArray(row.phones) ? row.phones : row.phone ? [row.phone] : [],
+    email: String(row.email || '').trim().toLowerCase(),
+    unsubscribed: Boolean(row.unsubscribed || row.emailUnsubscribed),
+    bounced: Boolean(row.bounced),
+    suppressed: Boolean(row.suppressed),
   };
 }
 
